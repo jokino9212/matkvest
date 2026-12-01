@@ -282,5 +282,37 @@
    // Integrity, not authenticity or compatibility with current state.
    return {activationAllowed:false,restoreAllowed:false,profiles:p.records.profiles.length,receipts:p.records.receipts.length,reason:'RECOVERY_RECONCILIATION_REQUIRED'};
  }
- window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply,gate,transition,academic,settings,readSettings,checkpoint,inspectCheckpoint});
+ // Recovery preview only: compare a validated incoming checkpoint against a
+ // consistent current snapshot. Never replace balances, receipts or drafts.
+ // Neither an unkeyed digest nor matching revisions proves authenticity.
+ async function planRecovery(db,input){
+   const incoming=copy(input);
+   await inspectCheckpoint(incoming);
+   const current=await checkpoint(db);
+   const candidate=JSON.parse(incoming.raw).records,live=JSON.parse(current.raw).records;
+   const difference=(left,right)=>{
+     const l=new Map(left),r=new Map(right),onlyIncoming=[],onlyCurrent=[],changed=[],same=[];
+     for(const [key,value] of l){
+       if(!r.has(key))onlyIncoming.push(key);
+       else if(JSON.stringify(value)!==JSON.stringify(r.get(key)))changed.push(key);
+       else same.push(key);
+     }
+     for(const key of r.keys())if(!l.has(key))onlyCurrent.push(key);
+     return {onlyIncoming,onlyCurrent,changed,same};
+   };
+   const meta=difference(candidate.meta,live.meta),profiles=difference(candidate.profiles,live.profiles),
+     receipts=difference(candidate.receipts,live.receipts);
+   const left=new Map(candidate.profiles),right=new Map(live.profiles);
+   const revisionConflicts=profiles.changed.map(id=>{
+     const incomingRevision=left.get(id).revision,currentRevision=right.get(id).revision;
+     return {id,incomingRevision,currentRevision,relation:incomingRevision<currentRevision?'older':incomingRevision>currentRevision?'newer':'same_revision_different_content'};
+   });
+   const incomingGate=new Map(candidate.meta).get('authority'),currentGate=new Map(live.meta).get('authority');
+   const exact=incoming.sha256===current.sha256;
+   return {incomingDigest:incoming.sha256,currentDigest:current.sha256,exact,meta,profiles,receipts,revisionConflicts,
+    epoch:{incoming:incomingGate.epoch,current:currentGate.epoch},
+    restoreAllowed:false,activationAllowed:false,automaticMerge:false,
+    reason:exact?'IDENTICAL_EVIDENCE_NO_MUTATION':'RECOVERY_RECONCILIATION_REQUIRED'};
+ }
+ window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply,gate,transition,academic,settings,readSettings,checkpoint,inspectCheckpoint,planRecovery});
 })();

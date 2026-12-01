@@ -155,6 +155,27 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.deepEqual(lossless,{rejected:'NON_JSON_VALUE',backupRejected:'NON_JSON_VALUE'});
   assert.equal((await read(a,'student_a')).revision,9);
   pass('non-JSON values rejected instead of silently lost in backup');
+  const beforeImport=await a.evaluate(()=>mk306SyntheticIdb.checkpoint(db));
+  const identical=await b.evaluate(c=>mk306SyntheticIdb.planRecovery(db,c),beforeImport);
+  assert.equal(identical.exact,true);assert.equal(identical.restoreAllowed,false);
+  assert.equal(identical.reason,'IDENTICAL_EVIDENCE_NO_MUTATION');
+  const later=await apply(b,{id:'after_backup',profileId:'student_a',expectedEpoch:4,expectedRevision:9,deltaCoins:3,deltaXp:1});
+  assert.equal(later.value.revision,10);
+  const oldPlan=await a.evaluate(c=>mk306SyntheticIdb.planRecovery(db,c),beforeImport);
+  assert.equal(oldPlan.exact,false);assert.equal(oldPlan.automaticMerge,false);
+  assert.deepEqual(oldPlan.revisionConflicts,[{id:'student_a',incomingRevision:9,currentRevision:10,relation:'older'}]);
+  assert(oldPlan.receipts.onlyCurrent.includes('after_backup'));
+  assert.equal((await read(a,'student_a')).profile.coins,826);
+  assert.deepEqual((await read(a,'student_a')).draft,draft2.draft);
+  // A rehashed, altered checkpoint is evidence only, not authority to restore.
+  const forged=await a.evaluate(async c=>{
+    const v=JSON.parse(c.raw);v.records.profiles.find(([k])=>k==='student_a')[1].profile.coins=99999;
+    const raw=JSON.stringify(v),sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+    return mk306SyntheticIdb.planRecovery(db,{raw,sha256});
+  },beforeImport);
+  assert.equal(forged.restoreAllowed,false);assert.equal(forged.activationAllowed,false);
+  assert.equal((await read(b,'student_a')).profile.coins,826);
+  pass('recovery preview detects stale balances and missing receipts without overwriting live authority');
   // Simulate upgrade from another tab: old handle must be closed, never silently reopen lower schema.
   await boot(b,address);
   const upgraded=await b.evaluate(()=>new Promise((resolve,reject)=>{
