@@ -1,0 +1,38 @@
+name: v306 synthetic migration and writer census
+on:
+  push:
+    branches: [fix/v306-localstorage-quota]
+    paths:
+      - .github/workflows/v306-migration-shadow-acceptance.yml
+      - audits/v306_writer_census.py
+      - audits/v306_idb_migration_shadow.js
+      - audits/v306_idb_migration_shadow_browser.cjs
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-localstorage-quota'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm no runtime mount and inventory storage paths
+        run: |
+          ! grep -E 'v306_idb_(migration_shadow|shadow_candidate)\.js' index.html sw.js
+          python3 audits/v306_writer_census.py
+          node --check audits/v306_idb_migration_shadow.js
+          node --check audits/v306_idb_migration_shadow_browser.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v306-writer-census-unreviewed
+          path: v306-writer-census.json
+          if-no-files-found: error
+      - run: |
+          npm ci
+          npm install --no-save --no-package-lock playwright@1.56.1
+      - name: Native Chromium shadow migration without activation
+        run: node audits/v306_idb_migration_shadow_browser.cjs
