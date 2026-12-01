@@ -1,0 +1,31 @@
+name: v306 IndexedDB synthetic authority acceptance
+on:
+  push:
+    branches: [fix/v306-localstorage-quota]
+    paths:
+      - .github/workflows/v306-idb-shadow-acceptance.yml
+      - audits/v306_idb_shadow_candidate.js
+      - audits/v306_idb_shadow_browser.cjs
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-localstorage-quota'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm runtime does not mount prototype
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ! grep -F 'v306_idb_shadow_candidate.js' index.html sw.js
+          node --check audits/v306_idb_shadow_candidate.js
+          node --check audits/v306_idb_shadow_browser.cjs
+          npm ci
+          npm install --no-save --no-package-lock playwright@1.56.1
+      - name: Native Chromium IDB synthetic authority tests
+        run: node audits/v306_idb_shadow_browser.cjs
