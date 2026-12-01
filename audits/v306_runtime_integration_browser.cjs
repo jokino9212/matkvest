@@ -545,6 +545,58 @@ withMatkvestBrowser(async(browser,url)=>{
  }
  if(!crossGradeFailures.length)pass('ordinary quiz catalog entry points grades 1–8, visual renderer representatives and confirmed transactional skip');
  else console.log('V306_STAGE2_GRADE_FAILURES',JSON.stringify(crossGradeFailures));
+ const writtenFailures=[];
+ for(const [grade,topic] of [[3,'written_add'],[3,'written_subtract'],[3,'written_multiply'],[3,'written_divide'],[4,'column:add'],[4,'column:sub'],[4,'column:mul'],[4,'column:div'],[4,'table']]){
+  const ctx=await browser.newContext({serviceWorkers:'block'});
+  try{
+   const a=await boot(ctx,address);
+   await a.evaluate(()=>{state.xp=10000;save();return mk305FlushWrites()});
+   const seeded=await init(a,true),id=seeded.selected,other=seeded.profiles.find(([pid])=>pid!==id)[0],untouched=await read(a,other),legacy=await source(a);
+   await a.evaluate(grade=>openGrade(grade),grade);
+   const started=await a.evaluate(({grade,topic})=>grade===3?startG3QuizStage('g3:'+topic,0):topic==='table'?startTableStage(0):startColumnStage(topic.split(':')[1],0),{grade,topic});
+   assert.equal(started?.committed,true,JSON.stringify(await status(a)));
+   const table=topic==='table',primary=table?'#tablePrimary':'#columnPrimary',skip=table?'#tableSkip':'#columnSkip',host=table?'#tstage':'#stage';
+   const first=await read(a,id);assert.equal(first.learningMode,'school-written-v1');
+   const total=first.profile.activeAttempt.total;
+   await a.locator(primary).click();await a.evaluate(()=>mk306Runtime.flush());
+   let blank=await read(a,id);assert.equal(blank.profile.xp,first.profile.xp);assert.equal(blank.profile.activeAttempt.currentItem.checks.length,0);
+   async function fill(wrong){
+    const inputs=table?await a.evaluate(()=>[{key:'fin',answer:String(ta*tb)}]):await a.locator(host+' input[data-row][data-col]').evaluateAll(els=>els.filter(e=>!e.classList.contains('mark-in')).map(e=>({key:e.dataset.row+':'+e.dataset.col,answer:e.dataset.exp})));
+    assert(inputs.length>0);
+    for(let i=0;i<inputs.length;i++){
+     const {key,answer}=inputs[i],selector=table?'#fin':'#stage input[data-row="'+key.split(':')[0]+'"][data-col="'+key.split(':')[1]+'"]';
+     await a.locator(selector).fill(wrong&&i===0?String((Number(answer)+1)%10):answer);
+    }
+    await a.evaluate(()=>mk306Runtime.flush());
+   }
+   await fill(true);await a.locator(primary).click();await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='learning.check');
+   await a.evaluate(()=>mk306Runtime.flush());const wrong=await read(a,id);assert.equal(wrong.profile.activeAttempt.currentItem.checks.length,1);assert.equal(wrong.profile.activeAttempt.currentItem.rewardState.wrongAttempts,1);assert(wrong.profile.xp<first.profile.xp);
+   await a.locator(primary).click();await a.evaluate(()=>mk306Runtime.flush());
+   const duplicate=await read(a,id);assert.equal(duplicate.profile.xp,wrong.profile.xp);assert.equal(duplicate.profile.activeAttempt.currentItem.checks.length,1);
+   const resumed=await a.evaluate(id=>mk306Runtime.resumeOwnedLearning(id),started.attemptId);assert(resumed?.resumed);
+   await fill(false);await a.locator(primary).click();await a.locator(primary+'.next-ready').waitFor();
+   let done=await read(a,id);assert.equal(done.profile.activeAttempt.done,1);assert.equal(done.profile.activeAttempt.items[0].firstTry,false);
+   assert.equal(done.profile.xp-wrong.profile.xp,grade===4&&!table?8:5);
+   for(let pos=1;pos<total;pos++){
+    const prev=done.profile.activeAttempt.items.at(-1).itemId;
+    await a.locator(primary).click();await a.waitForFunction(old=>blockSession?.currentItem?.itemId&&blockSession.currentItem.itemId!==old,prev);
+    if(pos===1){
+     const before=await read(a,id);await a.locator(skip).click();await a.getByText('Да, пропустить задание',{exact:true}).click();
+     await a.locator(primary+'.next-ready').waitFor();done=await read(a,id);assert.equal(done.profile.xp,before.profile.xp);assert.equal(done.profile.coins,before.profile.coins);assert.equal(done.profile.activeAttempt.items.at(-1).skipped,true);
+    }else{
+     await fill(false);await a.locator(primary).click();await a.locator(primary+'.next-ready').waitFor();done=await read(a,id);
+    }
+    assert.equal(done.profile.activeAttempt.done,pos+1);
+   }
+   await a.locator(primary).click();await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='stage.complete');
+   await a.evaluate(()=>mk306Runtime.flush());const final=await read(a,id);
+   assert.equal(final.profile.activeAttempt,null);assert.equal(final.draft,undefined);assert.equal(final.profile.attemptHistory.filter(r=>r.id===started.attemptId).length,1);assert.deepEqual(await read(a,other),untouched);assert.equal(await source(a),legacy);
+   console.log('V306_STAGE2_WRITTEN_PASS',JSON.stringify({grade,topic,total}));
+  }catch(e){const detail={grade,topic,error:String(e),stack:String(e.stack).slice(0,1200)};writtenFailures.push(detail);console.log('V306_STAGE2_WRITTEN_FAIL',JSON.stringify(detail))}
+  finally{await ctx.close()}
+ }
+ if(!writtenFailures.length)pass('all nine written/table entry points, wrong/replay/correction, resume, confirmed skip, full block and isolation');
+ else console.log('V306_STAGE2_WRITTEN_FAILURES',JSON.stringify(writtenFailures));
  // Separate context: a renderer fault after commit must not permit a second debit.
  const presentation=await browser.newContext({serviceWorkers:'block'});
  try{
@@ -627,5 +679,5 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.deepEqual(await read(a,id),after);assert.equal(await source(a),legacy);
   pass('externally signed frozen draft recovery only, exact legacy codec, invalid signature/fence/revision/expiry rejected, atomic abort and replay');
  }finally{await recovery.close()}
- assert.equal(crossGradeFailures.length,0,JSON.stringify(crossGradeFailures));
+ assert.equal(crossGradeFailures.length+writtenFailures.length,0,JSON.stringify({crossGradeFailures,writtenFailures}));
 }).catch(e=>{console.error(e);process.exitCode=1});

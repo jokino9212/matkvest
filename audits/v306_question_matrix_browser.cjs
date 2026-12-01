@@ -148,6 +148,7 @@ withMatkvestBrowser(async(browser,url)=>{
   });
   fs.mkdirSync('audits/out',{recursive:true});fs.writeFileSync('audits/out/v306-question-matrix.json',JSON.stringify(report,null,2));
   console.log('V306_QUESTION_MATRIX',JSON.stringify({attempted:report.attempted,encoded:report.encoded,modes:report.modes,omitted:report.omitted,failures:report.failures,catalogs:report.catalogs,target:{attempted:report.target.attempted,encoded:report.target.encoded,variants:Object.keys(report.target.variants).length,failures:report.target.failures.slice(0,15)}}));
+  console.log('V306_STAGE2_SEQUENTIAL_CATALOG',JSON.stringify(report.sequential));
   assert.equal(Object.keys(report.evaluatorModes).length,9);for(const [mode,r] of Object.entries(report.evaluatorModes))assert(r.correct&&r.wrong&&r.wireParity,JSON.stringify({mode,r}));
   console.log('V306_ALL_EVALUATOR_MODES_PASS '+Object.keys(report.evaluatorModes).join(','));
   assert(report.target.attempted>0);assert.equal(report.target.encoded,report.target.attempted,JSON.stringify(report.target.failures.slice(0,15)));
@@ -159,7 +160,6 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(report.quadratic.encoded,report.quadratic.attempted,JSON.stringify(report.failures));
   assert(report.quadratic.projectedZeros>0,'Quadratic signed-zero regression not exercised');
   assert.equal(report.encoded,report.attempted,JSON.stringify(report.failures));
-  console.log('V306_STAGE2_SEQUENTIAL_CATALOG',JSON.stringify(report.sequential));
   assert.equal(report.sequential.admissionFailures.length,0,JSON.stringify(report.sequential.admissionFailures));
   assert.equal(report.sequential.encoded,report.sequential.attempted,JSON.stringify(report.sequential.failures));
  }finally{await ctx.close()}

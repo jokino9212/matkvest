@@ -43,6 +43,9 @@ replace("freshQuiz=function(id){return upgrade(PRE_FRESH(id),rawCourseId(id),act
  }
  throw Error('G8 master replacement exhausted '+raw);
 };""")
+replace("if(attempt)mk872RequestExerciseSkip(host,newTask);","if(attempt)mk872RequestExerciseSkip(host,window.mk306RuntimeActive?.()?window.mk306RuntimeSkipExercise:newTask);")
+replace("if(attempt)mk872RequestExerciseSkip(host,practice);","if(attempt)mk872RequestExerciseSkip(host,window.mk306RuntimeActive?.()?window.mk306RuntimeSkipExercise:practice);")
+replace('feedback.innerHTML=format(reward,item.remediationOutcome);','feedback.innerHTML=item.skipped?skippedQuizFeedback(item.correctAnswerHtml||esc(item.correctAnswer),item.explanation):format(reward,item.remediationOutcome);')
 replace("</body></html>",'<script src="audits/v306_idb_shadow_candidate.js"></script>\n<script src="audits/v306_question_codec.js"></script>\n<script src="audits/v306_runtime_bridge.js"></script>\n</body></html>')
 p.write_bytes(s.encode("utf-8"))
 print("V306_ISOLATED_RUNTIME_SHA256",hashlib.sha256(p.read_bytes()).hexdigest())

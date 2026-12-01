@@ -27,7 +27,7 @@
      const model=question?.audit?.model;
      for(const line of [model?.e1,model?.e2])for(const coefficient of ['a','b','c'])mathematicalZero(line,coefficient,'lines');
    }
-   if(['g8:quadratic_discriminant_formula','g8:quadratic_roots_cases','g8:vieta_theorem'].includes(id)&&question?.audit?.type==='g8Alg8'){
+   if(['g8:quadratic_discriminant_formula','g8:quadratic_roots_cases','g8:vieta_theorem'].includes(id)&&question?.audit?.model){
      mathematicalZero(question.audit.model,'b','quadratic');
    }
    return question;
@@ -78,8 +78,27 @@
    if(t.implemented===false||t.status==='pending'||t.rendererType==='pending'||grade===3&&g3WrittenMode(raw)||grade===4&&['column','table'].includes(raw)||grade===5&&raw==='fraction_mix')return null;
    return {grade,topicId:raw,key,kind};
  }
- const knownLearning=b=>{const t=b&&topicSpec(b.grade,b.topicId);return !!t&&t.key===b.key&&t.kind===b.kind};
- const ownedLearning=record=>['g5-fraction-v1','ordinary-quiz-v1'].includes(record?.learningMode);
+ function schoolSpec(grade,id){
+   const ordinary=topicSpec(grade,id);if(ordinary)return ordinary;
+   if(typeof id!=='string'||(/^g[1-8]:/.test(id)&&!id.startsWith('g'+grade+':')))return null;
+   const raw=rawCourseId(id);
+   if(grade===3&&Object.hasOwn(G3_WRITTEN_MODES,raw)){
+     const row=g3InfoById('g3:'+raw);if(!row||row.implemented===false||row.status==='pending')return null;
+     return {grade,topicId:raw,key:'g3:'+raw,kind:'g3column',taskMode:G3_WRITTEN_MODES[raw]};
+   }
+   if(grade===4&&raw==='table')return {grade,topicId:raw,key:raw,kind:'table'};
+   if(grade===4&&/^column:(add|sub|mul|div)$/.test(raw))return {grade,topicId:raw,key:raw,kind:'column',taskMode:raw.split(':')[1]};
+   return null;
+ }
+ const isColumn=b=>b?.kind==='column'||b?.kind==='g3column';
+ const isWritten=b=>isColumn(b)||b?.kind==='table';
+ const knownLearning=b=>{const t=b&&schoolSpec(b.grade,b.topicId);return !!t&&t.key===b.key&&t.kind===b.kind};
+ const ownedLearning=record=>['g5-fraction-v1','ordinary-quiz-v1','school-written-v1'].includes(record?.learningMode);
+ const solvedField=b=>b?.kind==='table'?'tableSolved':isColumn(b)?'columnSolved':'answered';
+ const penaltyField=b=>b.kind==='table'?'tablePenalty':isColumn(b)?'columnPenalty':'quizPenalty';
+ const settled=d=>!!d?.values?.[solvedField(d.values.block)];
+ const exerciseId=b=>b?.kind==='table'?'tstage':isColumn(b)?'stage':'qstage';
+ const feedbackId=b=>b?.kind==='table'?'tfb':isColumn(b)?'fb':'qfb';
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  function inLearningContext(p,b,fn){
    const oldState=state,oldBlock=blockSession,oldQid=qid;
@@ -129,46 +148,89 @@
    }else if(!bounded(raw)||!raw.trim())throw fail('INVALID_ANSWER');
    return quizInputEvaluation(question,raw);
  }
+ function writtenCells(t,operation){
+   const model=columnExerciseModel(t,operation);
+   const fields=[...model.rows.flatMap(row=>row.cells),...(model.division?.quotient||[])].filter(c=>c.field).map(c=>({key:c.row+':'+c.col,row:c.row,col:c.col,expected:String(c.expected??''),optional:c.className.split(' ').includes('mark-in')}));
+   if(!fields.length||fields.length>200||new Set(fields.map(c=>c.key)).size!==fields.length)throw fail('INVALID_WRITTEN_MODEL');
+   return fields;
+ }
+ function makeSchoolExercise(p,b){
+   if(!isWritten(b))return makeLearningQuestion(p,b);
+   const before=new Set(b.usedSignatures);
+   const model=inLearningContext(p,b,()=>{
+     if(b.kind==='table')return freshCandidate(tableCandidate,tableSignature,160);
+     const oldMode=mode;mode=b.taskMode;
+     try{return freshCandidate(generateColumnTask,t=>b.kind==='g3column'?g3ColumnSignature(b.key,t):columnSignature(t))}
+     finally{mode=oldMode}
+   });
+   const signature=model?._signature;
+   if(!signature||before.has(signature))throw fail('QUESTION_GENERATION_FAILED');
+   const table=b.kind==='table',answer=String(table?model.a*model.b:model.ans);
+   if(!table)writtenCells(model,b.taskMode);
+   const prompt=table?model.a+' × '+model.b+' = ?':model.a+' '+(b.taskMode==='div'?':':model.op)+' '+model.b;
+   const explanation=table?model.a+' × '+model.b+' = '+answer+'. Проверка делением: '+answer+' ÷ '+model.b+' = '+model.a+'.':b.kind==='g3column'?g3ColumnExplanation(model,b.taskMode):g4ColumnExplanation(model,b.taskMode);
+   b.currentItem={itemId:newAttemptItemId(),index:b.items.length+1,startedAt:Date.now(),checks:[],finalCorrect:false,firstTry:false,skipped:false,kind:b.kind,label:table?'Таблица умножения':attemptTitle(b.key),prompt,correctAnswer:answer,correctAnswerHtml:esc(answer),explanation,grade:b.grade,topicId:b.topicId,sourceTopicId:b.topicId,questionSignature:signature,rewardState:mk855NewRewardState(signature),...(table?{}:{taskMode:b.taskMode})};
+   b.lastAnswerReward={xp:0,coins:0,bonus:''};return model;
+ }
+ function writtenAnswer(d,raw){
+   const v=d.values,b=v.block;
+   if(b.kind==='table'){
+     if(typeof raw!=='string'||raw.length>100||!raw.trim())return {valid:false};
+     const studentText=raw.trim(),correctText=String(v.ta*v.tb),ok=Number(studentText)===v.ta*v.tb;
+     return {valid:true,ok,studentText,studentHtml:esc(studentText),correctText,correctHtml:esc(correctText),details:ok?[]:['Введено '+studentText+', нужно '+correctText],fields:[{key:'fin',value:raw,good:false,ok:false,bad:false}]};
+   }
+   const fields=writtenCells(v.task,v.mode);
+   if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).length!==fields.length||!fields.every(c=>Object.hasOwn(raw,c.key)&&typeof raw[c.key]==='string'&&raw[c.key].length<=1&&(c.optional||raw[c.key].trim())))return {valid:false};
+   const details=[],view=fields.map(c=>{
+     const value=raw[c.key],filled=!(c.optional&&value===''),right=value===c.expected;
+     if(filled&&!right)details.push(rowHumanName(c.row)+': '+(value||'пусто')+' → нужно '+(c.expected||'пусто'));
+     return {key:c.key,value,good:false,ok:filled&&right,bad:filled&&!right};
+   });
+   const studentText=fields.filter(c=>c.row===(v.mode==='div'?'quot':'final')).sort((a,b)=>a.col-b.col).map(c=>raw[c.key]).join('');
+   const correctText=String(v.task.ans);return {valid:true,ok:!details.length,studentText,studentHtml:esc(studentText),correctText,correctHtml:esc(correctText),details,fields:view};
+ }
  function buildLearningDraft(p,b,question){
-   return {schema:2,profileId:p.profileId,mode:'block',attemptId:b.attemptId,key:b.key,stage:b.stageIndex,updatedAt:Date.now(),title:attemptTitle(b.key),view:{fields:fieldsFor(question,b.grade),wrongChoices:[],message:''},values:{block:b,qid:b.key,q:question,answered:false,quizPenalty:false,mode:'add',task:null,columnSolved:false,columnPenalty:false,ta:0,tb:0,tableSolved:false,tablePenalty:false,errorWorkGradeFilter:'all',errorWorkStatusFilter:'active',errorWorkTopicFilter:null,weakGradeFilter:'all',weakStatusFilter:'all',controlSetupGrade:4,controlSetupCount:10}};
+   const written=isWritten(b),table=b.kind==='table';
+   const fields=written?(table?[{key:'fin',value:'',good:false,ok:false,bad:false}]:writtenCells(question,b.taskMode).map(c=>({key:c.key,value:'',good:false,ok:false,bad:false}))):fieldsFor(question,b.grade);
+   return {schema:2,profileId:p.profileId,mode:'block',attemptId:b.attemptId,key:b.key,stage:b.stageIndex,updatedAt:Date.now(),title:attemptTitle(b.key),view:{fields,wrongChoices:[],message:''},values:{block:b,qid:b.key,q:written?null:question,answered:false,quizPenalty:false,mode:isColumn(b)?b.taskMode:'add',task:isColumn(b)?question:null,columnSolved:false,columnPenalty:false,ta:table?question.a:0,tb:table?question.b:0,tableSolved:false,tablePenalty:false,errorWorkGradeFilter:'all',errorWorkStatusFilter:'active',errorWorkTopicFilter:null,weakGradeFilter:'all',weakStatusFilter:'all',controlSetupGrade:4,controlSetupCount:10}};
  }
  function reduceLearning(record,op){
    const p=record.profile,pl=op.payload;
    if(op.type==='learning.start'){
-     const spec=topicSpec(pl.grade,pl.topic);
+     const spec=schoolSpec(pl.grade,pl.topic);
      if(Object.keys(pl).sort().join(',')!=='attemptId,grade,stageIndex,topic'||!spec||pl.topic!==spec.topicId||!Number.isInteger(pl.stageIndex)||pl.stageIndex<0||pl.stageIndex>2||p.activeAttempt||record.draft||record.learningMode)throw fail('LEARNING_START_NOT_ALLOWED');
      if(pl.stageIndex>0&&!progressStagePassed(p.courseProgress?.[courseKey(spec.key)],pl.stageIndex-1))throw fail('STAGE_LOCKED');
      const stage=STAGES[pl.stageIndex],b={...spec,stageIndex:pl.stageIndex,customStage:null,done:0,correct:0,total:stage.count,finished:false,usedSignatures:[],items:[],currentItem:null,startedAt:Date.now(),attemptId:pl.attemptId,reportId:null};
-     const question=makeLearningQuestion(p,b);syncLearningAttempt(p,b);
-     record.learningMode='ordinary-quiz-v1';record.draft=buildLearningDraft(p,b,question);
+     const question=makeSchoolExercise(p,b);syncLearningAttempt(p,b);
+     record.learningMode=isWritten(b)?'school-written-v1':'ordinary-quiz-v1';record.draft=buildLearningDraft(p,b,question);
      ensureProfileIdentity(p,{touch:true});return {record,result:{attemptId:b.attemptId,itemId:b.currentItem.itemId}};
    }
    const d=record.draft,b=d?.values?.block,question=d?.values?.q,a=p.activeAttempt;
-   if(!ownedLearning(record)||!b||!question||!knownLearning(b)||a?.key!==b.key||a?.kind!==b.kind||a?.grade!==b.grade||a?.topicId!==b.topicId||a?.id!==pl.attemptId||d.attemptId!==pl.attemptId||b.attemptId!==pl.attemptId||a.done!==b.done||a.correct!==b.correct||!same(a.items,b.items)||!same(a.currentItem,b.currentItem))throw fail('LEARNING_IDENTITY_CONFLICT');
+   if(!ownedLearning(record)||!b||(!isWritten(b)&&!question)||(isWritten(b)&&record.learningMode!=='school-written-v1')||!knownLearning(b)||a?.key!==b.key||a?.kind!==b.kind||a?.grade!==b.grade||a?.topicId!==b.topicId||a?.id!==pl.attemptId||d.attemptId!==pl.attemptId||b.attemptId!==pl.attemptId||a.done!==b.done||a.correct!==b.correct||!same(a.items,b.items)||!same(a.currentItem,b.currentItem))throw fail('LEARNING_IDENTITY_CONFLICT');
    if(op.type==='learning.next'){
-     if(Object.keys(pl).sort().join(',')!=='attemptId,itemId'||!d.values.answered||b.currentItem||b.finished||b.done>=b.total||b.items.at(-1)?.itemId!==pl.itemId)throw fail('NEXT_NOT_ALLOWED');
-     const next=makeLearningQuestion(p,b);syncLearningAttempt(p,b);
+     if(Object.keys(pl).sort().join(',')!=='attemptId,itemId'||!settled(d)||b.currentItem||b.finished||b.done>=b.total||b.items.at(-1)?.itemId!==pl.itemId)throw fail('NEXT_NOT_ALLOWED');
+     const next=makeSchoolExercise(p,b);syncLearningAttempt(p,b);
      record.draft=buildLearningDraft(p,b,next);ensureProfileIdentity(p,{touch:true});
      return {record,result:{attemptId:b.attemptId,itemId:b.currentItem.itemId}};
    }
    if(op.type==='learning.skip'){
-     if(Object.keys(pl).sort().join(',')!=='attemptId,itemId'||!b.currentItem||b.finished||d.values.answered||b.currentItem.itemId!==pl.itemId)throw fail('SKIP_NOT_ALLOWED');
-     const item=b.currentItem,correctAnswer=correctChoicePlain(question);
-     const correctAnswerHtml=question.correctHtml||question.choices?.find(c=>String(c.key)===String(question.ans))?.label||esc(correctAnswer);
-     Object.assign(item,{finalCorrect:false,firstTry:false,skipped:true,endedAt:Date.now(),studentAnswer:'—',correctAnswer,correctAnswerHtml,explanation:question.ex||''});
+     if(Object.keys(pl).sort().join(',')!=='attemptId,itemId'||!b.currentItem||b.finished||settled(d)||b.currentItem.itemId!==pl.itemId)throw fail('SKIP_NOT_ALLOWED');
+     const item=b.currentItem,correctAnswer=isWritten(b)?item.correctAnswer:correctChoicePlain(question);
+     const correctAnswerHtml=question?.correctHtml||question?.choices?.find(c=>String(c.key)===String(question.ans))?.label||esc(correctAnswer);
+     Object.assign(item,{finalCorrect:false,firstTry:false,skipped:true,endedAt:Date.now(),studentAnswer:'—',correctAnswer,correctAnswerHtml,explanation:isWritten(b)?item.explanation:question.ex||''});
      item.durationMs=Math.max(0,item.endedAt-item.startedAt);
      b.items.push(item);b.currentItem=null;b.done++;b.finished=b.done===b.total;
-     b.lastAnswerReward={xp:0,coins:0,bonus:''};d.values.answered=true;d.view.message='';d.updatedAt=Date.now();
+     b.lastAnswerReward={xp:0,coins:0,bonus:''};d.values[solvedField(b)]=true;d.view.message='';d.updatedAt=Date.now();
      recordQuestEvent({type:'answer',item:clone(item),recordKind:b.kind,key:b.key,at:item.endedAt},p);
      syncLearningAttempt(p,b);ensureProfileIdentity(p,{touch:true});
      return {record,result:{attemptId:b.attemptId,itemId:pl.itemId,skipped:true,xp:0,coins:0,done:b.done}};
    }
-   if(op.type!=='learning.check'||Object.keys(pl).sort().join(',')!=='attemptId,itemId,raw'||!b.currentItem||b.finished||d.values.answered||b.currentItem.itemId!==pl.itemId)throw fail('ANSWER_NOT_ALLOWED');
+   if(op.type!=='learning.check'||Object.keys(pl).sort().join(',')!=='attemptId,itemId,raw'||!b.currentItem||b.finished||settled(d)||b.currentItem.itemId!==pl.itemId)throw fail('ANSWER_NOT_ALLOWED');
    const raw=pl.raw;
-   const mode=question.answerMode??'choice';
-   const ev=inLearningContext(p,b,()=>evaluateLearningAnswer(question,raw));
+   const mode=isWritten(b)?b.kind:question.answerMode??'choice';
+   const ev=inLearningContext(p,b,()=>isWritten(b)?writtenAnswer(d,raw):evaluateLearningAnswer(question,raw));
    if(!ev.valid)throw fail('INVALID_ANSWER');
-   const item=b.currentItem,rs=item.rewardState,check={answer:ev.studentText,correct:!!ev.ok,details:ev.ok?[]:[ev.detail]},key=attemptCheckKey(check);
+   const item=b.currentItem,rs=item.rewardState,check={answer:ev.studentText,correct:!!ev.ok,details:ev.ok?[]:(ev.details||[ev.detail])},key=attemptCheckKey(check);
    const wrongChoices=mode==='choice'?[...d.view.wrongChoices]:[];
    if(!rs||rs.rewardGranted||!Array.isArray(rs.wrongAnswerKeys)||!Array.isArray(item.checks))throw fail('INVALID_REWARD_STATE');
    if(!ev.ok&&rs.wrongAnswerKeys.includes(key))throw fail('DUPLICATE_ANSWER');
@@ -178,20 +240,20 @@
      rs.wrongAnswerKeys.push(key);rs.wrongAttempts++;rs.rewardEligibility=rs.wrongAttempts===1?'half':'none';
      const want=Math.max(0,Math.min(mk855PenaltyStep(rs.wrongAttempts,false),mk855PenaltyCap(false)-rs.penaltyApplied)),actual=Math.min(want,p.xp);
      rs.penaltyApplied+=actual;p.xp-=actual;p.streak=0;p.mistakes=Number(p.mistakes||0)+1;xp=actual===0?0:-actual;
-     d.values.quizPenalty=true;
+     d.values[penaltyField(b)]=true;
      if(mode==='choice'&&!wrongChoices.includes(raw))wrongChoices.push(raw);
-     d.view={fields:fieldsFor(question,b.grade,raw,false,true),wrongChoices,message:'Пока неверно. Попробуй ещё раз.'};
+     d.view={fields:ev.fields||fieldsFor(question,b.grade,raw,false,true),wrongChoices,message:'Пока неверно. Попробуй ещё раз.'};
    }else{
-     rs.rewardGranted=true;const firstTry=rs.wrongAttempts===0,cfg=MK859_REWARD_CONFIG.normal,beforeLevel=levelFor(p.xp);
+     rs.rewardGranted=true;const firstTry=rs.wrongAttempts===0,cfg=b.kind==='column'?MK859_REWARD_CONFIG.column:MK859_REWARD_CONFIG.normal,beforeLevel=levelFor(p.xp);
      p.solved=Number(p.solved||0)+1;
      if(firstTry){p.streak=Number(p.streak||0)+1;p.bestStreak=Math.max(Number(p.bestStreak||0),p.streak);xp=cfg.xp;coins=cfg.coins;if(p.streak%10===0){coins+=15;bonus=' • серия '+p.streak+': +15 🪙'}else if(p.streak%5===0){coins+=5;bonus=' • серия '+p.streak+': +5 🪙'}}
      else{p.streak=0;if(rs.wrongAttempts===1){xp=Math.max(1,Math.round(cfg.xp*.5));rs.rewardEligibility='half'}else rs.rewardEligibility='none'}
      p.xp+=xp;p.coins+=coins;if(levelFor(p.xp)>beforeLevel)bonus+=' • новый уровень '+levelFor(p.xp)+'!';
-     Object.assign(item,{finalCorrect:true,firstTry,endedAt:Date.now(),studentAnswer:ev.studentText,studentAnswerHtml:ev.studentHtml,correctAnswer:ev.correctText,correctAnswerHtml:ev.correctHtml,explanation:question.ex||''});
+     Object.assign(item,{finalCorrect:true,firstTry,endedAt:Date.now(),studentAnswer:ev.studentText,studentAnswerHtml:ev.studentHtml,correctAnswer:ev.correctText,correctAnswerHtml:ev.correctHtml,explanation:isWritten(b)?item.explanation:question.ex||''});
      item.durationMs=Math.max(0,item.endedAt-item.startedAt);
      b.items.push(item);b.currentItem=null;b.done++;if(firstTry)b.correct++;b.finished=b.done===b.total;
      b.lastAnswerReward={xp,coins,bonus,wrongAttempts:rs.wrongAttempts};
-     d.values.answered=true;d.view={fields:fieldsFor(question,b.grade,raw,true,false),wrongChoices,message:''};
+     d.values[solvedField(b)]=true;d.view={fields:ev.fields||fieldsFor(question,b.grade,raw,true,false),wrongChoices,message:''};
      recordQuestEvent({type:'answer',item:clone(item),recordKind:b.kind,key:b.key,at:item.endedAt},p);
    }
    d.updatedAt=Date.now();syncLearningAttempt(p,b);ensureProfileIdentity(p,{touch:true});
@@ -211,7 +273,8 @@
      if(ownedLearning(record)){
        const old=record.draft;
        if(!old||d.attemptId!==old.attemptId||!same(d.values.block,old.values.block)||!same(d.values.q,old.values.q)||d.values.answered!==old.values.answered||d.values.quizPenalty!==old.values.quizPenalty)throw fail('STALE_LEARNING_DRAFT');
-       if(!old.values.answered){old.view=clone(d.view);old.updatedAt=d.updatedAt}
+       if(isWritten(old.values.block)&&['task','mode','ta','tb','columnSolved','columnPenalty','tableSolved','tablePenalty'].some(k=>!same(d.values[k],old.values[k])))throw fail('STALE_WRITTEN_DRAFT');
+       if(!settled(old)){old.view=clone(d.view);old.updatedAt=d.updatedAt}
      }else record.draft=clone(d);
      return {record,result:{attemptId:d.attemptId,updatedAt:d.updatedAt}};
    }
@@ -349,7 +412,7 @@
  }
  function captureDraft(d){
    if(!active||learningBusy)return false;
-   if(ownedLearning(cache.get(selected))){const old=cache.get(selected).draft;if(!old||old.values.answered||same(old.view,d.view))return false}
+   if(ownedLearning(cache.get(selected))){const old=cache.get(selected).draft;if(!old||settled(old)||same(old.view,d.view))return false}
    if(d.profileId!==selected){lastError='DRAFT_PROFILE_MISMATCH';return false}
    const {promise,n}=enqueue(selected,'draft.capture',{draft:d});
    pending.set(selected,{sequence:n,draft:clone(d)});
@@ -381,8 +444,9 @@
    mk872Restoring=true;
    try{
      const val=clone(d.values);blockSession=val.block;qid=val.qid;q=val.q;answered=val.answered;quizPenalty=val.quizPenalty;trainingPlanRunContext=null;
+     mode=val.mode;task=val.task;columnSolved=val.columnSolved;columnPenalty=val.columnPenalty;ta=val.ta;tb=val.tb;tableSolved=val.tableSolved;tablePenalty=val.tablePenalty;
      const render=()=>mk872RenderDraftExercise(d.view);
-     if(initial||!document.getElementById('qstage'))mk872RenderDraftFrame(render);else{refreshBlockHead();render()}
+     if(initial||!document.getElementById(exerciseId(blockSession)))mk872RenderDraftFrame(render);else{refreshBlockHead();render()}
      stats();
    }finally{mk872Restoring=false}
  }
@@ -409,18 +473,18 @@
    if(!active||learningBusy)return null;
    const owner=selected;
    learningBusy=true;
-   const host=document.getElementById('qstage');if(host)host.inert=true;
+   const host=document.getElementById(exerciseId(blockSession));if(host)host.inert=true;
    try{
      const {promise}=enqueue(owner,type,payload),receipt=await promise;
      const result={...receipt.result,committed:true,operationId:receipt.operationId};
      if(selected!==owner||blocked)return {...result,presentationPending:true};
      try{renderOwnedLearning(cache.get(owner).draft,initial);return result}
      catch(e){blocked=true;lastError='COMMITTED_RENDER_FAILED';return {...result,presentationPending:true}}
-   }catch(e){lastError=e.code||e.name||String(e);const fb=document.getElementById('qfb');if(fb&&lastError!=='DUPLICATE_ANSWER')fb.textContent='Не сохранено: '+lastError;return null}
+   }catch(e){lastError=e.code||e.name||String(e);const fb=document.getElementById(feedbackId(blockSession));if(fb&&lastError!=='DUPLICATE_ANSWER')fb.textContent='Не сохранено: '+lastError;return null}
    finally{learningBusy=false;if(host)host.inert=false}
  }
  function startLearning(grade,topic,stageIndex){
-   const spec=topicSpec(grade,topic);
+   const spec=schoolSpec(grade,topic);
    if(!spec){lastError='ORDINARY_TOPIC_NOT_ALLOWED';return null}
    if(trainingPlanRunContext||mk872HasActiveLearning()){lastError='ACTIVE_OR_SPECIAL_LEARNING';return null}
    return learningCommand('learning.start',{grade,topic:spec.topicId,stageIndex,attemptId:newAttemptId()},true);
@@ -439,8 +503,17 @@
    if(!ownedLearning(cache.get(selected))||!blockSession?.currentItem||answered||learningBusy||(q.answerMode??'choice')!=='choice')return null;
    return learningCommand('learning.check',{attemptId:blockSession.attemptId,itemId:blockSession.currentItem.itemId,raw:index});
  }
+ function checkWritten(){
+   const rec=cache.get(selected),b=blockSession;
+   if(!ownedLearning(rec)||!isWritten(b)||!b.currentItem||settled(rec.draft)||learningBusy)return null;
+   const host=document.getElementById(exerciseId(b));if(!host)return null;
+   const raw=b.kind==='table'?host.querySelector('#fin')?.value:Object.fromEntries([...host.querySelectorAll('input[data-row][data-col]')].map(el=>[mk872FieldKey(el),el.value]));
+   const ev=writtenAnswer(rec.draft,raw);
+   if(!ev.valid){const fb=document.getElementById(feedbackId(b));if(fb)fb.textContent='Заполни обязательные поля. Пустой ответ не считается ошибкой.';return null}
+   return learningCommand('learning.check',{attemptId:b.attemptId,itemId:b.currentItem.itemId,raw});
+ }
  function skipLearning(){
-   if(!ownedLearning(cache.get(selected))||!blockSession?.currentItem||answered||learningBusy)return null;
+   if(!ownedLearning(cache.get(selected))||!blockSession?.currentItem||settled(cache.get(selected).draft)||learningBusy)return null;
    return learningCommand('learning.skip',{attemptId:blockSession.attemptId,itemId:blockSession.currentItem.itemId});
  }
  function requestLearningSkip(){
@@ -448,7 +521,7 @@
    return mk872RequestExerciseSkip(document.getElementById('qstage'),skipLearning);
  }
  function advanceLearning(){
-   if(!ownedLearning(cache.get(selected))||!blockSession||!answered||learningBusy)return null;
+   if(!ownedLearning(cache.get(selected))||!blockSession||!settled(cache.get(selected).draft)||learningBusy)return null;
    if(blockSession.finished)return completeLearningStage();
    return learningCommand('learning.next',{attemptId:blockSession.attemptId,itemId:blockSession.items.at(-1).itemId});
  }
@@ -463,7 +536,7 @@
      try{
        blockSession.reportId=attemptId;blockSession.finished=true;
        stats();renderTopics();
-       const spec=topicSpec(blockSession.grade,blockSession.topicId),level=blockSession.stageIndex;
+       const spec=schoolSpec(blockSession.grade,blockSession.topicId),level=blockSession.stageIndex;
        const start=index=>startLearning(spec.grade,spec.topicId,index);
        showVueResult('mountStageResult',{title:result.stageName+' завершена',stars:result.stars,correct:result.correct,total:result.total,firstTry:result.firstTry,corrected:result.corrected,wrong:result.wrong,skipped:result.skipped,message:result.passed?'Этап пройден.':'Этап завершён.',bonusXP:result.bonusXP,bonusCoins:result.bonusCoins},attemptId,{repeat:()=>start(level),next:result.passed&&level<2?()=>start(level+1):null});
        return result;
@@ -645,6 +718,10 @@
    startG6QuizStage=(id,level)=>startLearning(6,id,level);
    startG7QuizStage=(id,level)=>startLearning(7,id,level);
    startG8QuizStage=(id,level)=>startLearning(8,id,level);
+   startG3WrittenStage=(id,level)=>startLearning(3,id,level);
+   startColumnStage=(m,level)=>startLearning(4,'column:'+m,level);
+   startTableStage=level=>startLearning(4,'table',level);
+   checkColumn=checkWritten;checkTable=checkWritten;newTask=advanceLearning;practice=advanceLearning;
    checkQuizInput=checkLearningInput;pick=chooseLearning;
    nextQ=advanceLearning;quizAdvanceResolved=advanceLearning;requestQuizSkip=requestLearningSkip;
    buyShopItem=(type,id)=>shopCommand('shop.buy',type,id);
@@ -699,8 +776,9 @@
    return receipt;
  }
  window.mk306RuntimeActive=()=>active;
+ window.mk306RuntimeSkipExercise=skipLearning;
  window.mk306RuntimeCaptureDraft=captureDraft;
  window.mk306RuntimeReadDraft=readDraft;
- window.mk306Runtime=Object.freeze({start,showArchivedProfiles,recoverSignedDraft,resumeOwnedLearning,ordinaryTopicSpec:topicSpec,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
+ window.mk306Runtime=Object.freeze({start,showArchivedProfiles,recoverSignedDraft,resumeOwnedLearning,ordinaryTopicSpec:topicSpec,schoolTopicSpec:schoolSpec,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
    status:()=>({active,blocked,lastError,legacyAttempts,selected,epoch,lastCommitted:clone(lastCommitted),pending:[...pending.values()].map(clone)})});
 })();
