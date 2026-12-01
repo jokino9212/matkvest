@@ -73,11 +73,22 @@ async function mk306ReadArchiveRescueEvidence(){
      const c=req.result;if(!c)return;
      // The actual v306 record is plain JSON. Reject unsupported values instead
      // of silently converting them (Date, Map, undefined, nonfinite values).
-     const json=JSON.stringify(c.value,(_key,v)=>{
-      if(v===undefined||typeof v==="bigint"||typeof v==="number"&&(!Number.isFinite(v)||Object.is(v,-0))||
-         v&&typeof v==="object"&&!Array.isArray(v)&&Object.getPrototypeOf(v)!==Object.prototype)throw Error("UNSUPPORTED_ARCHIVE_VALUE");
-      return v;
-     });
+     const verify=(v,stack=new Set())=>{
+      if(v===null||typeof v==="string"||typeof v==="boolean"||typeof v==="number"&&Number.isFinite(v)&&!Object.is(v,-0))return;
+      if(!v||typeof v!=="object"||stack.has(v))throw Error("UNSUPPORTED_ARCHIVE_VALUE");
+      stack.add(v);
+      try{
+       if(Array.isArray(v)){
+        if(Object.keys(v).length!==v.length)throw Error("UNSUPPORTED_ARCHIVE_VALUE");
+        for(let i=0;i<v.length;i++){if(!Object.hasOwn(v,i))throw Error("UNSUPPORTED_ARCHIVE_VALUE");verify(v[i],stack)}
+       }else{
+        if(Object.getPrototypeOf(v)!==Object.prototype)throw Error("UNSUPPORTED_ARCHIVE_VALUE");
+        for(const key of Object.keys(v))verify(v[key],stack);
+       }
+      }finally{stack.delete(v)}
+     };
+     verify(c.value);
+     const json=JSON.stringify(c.value);
      if(typeof c.primaryKey!=="string"||c.value?.receipt?.transactionId!==c.primaryKey)throw Error("INVALID_ARCHIVE_KEY");
      out.push({key:c.primaryKey,raw:json});c.continue();
     }catch(error){try{tx.abort()}catch(_){}bad(error)}
