@@ -42,22 +42,13 @@
  }
  function makeLearningQuestion(p,b){
    const before=new Set(b.usedSignatures);
-   const question=inLearningContext(p,b,()=>freshQuiz(b.key));
-   if(!question||!['fraction','number'].includes(question.answerMode)||!question.answerRat||!Number.isSafeInteger(question.answerRat.n)||!Number.isSafeInteger(question.answerRat.d)||question.answerRat.d<=0||!question._signature||before.has(question._signature)){
-     console.error('V306_GENERATOR_REJECTED',JSON.stringify({mode:question?.answerMode,rat:question?.answerRat,signature:question?._signature,duplicate:before.has(question?._signature),topic:b.key,done:b.done}));
+   const generated=inLearningContext(p,b,()=>freshQuiz(b.key));
+   const {question,mode,omissions}=window.mk306QuestionCodec.encodeGeneratedQuestion(generated);
+   if(!['fraction','number'].includes(mode)||!question._signature||before.has(question._signature)){
+     console.error('V306_GENERATOR_REJECTED',JSON.stringify({mode,signature:question?._signature,duplicate:before.has(question?._signature),topic:b.key,done:b.done}));
      throw fail('QUESTION_GENERATION_FAILED');
    }
-   // mk5Num has no numerator or denominator audit metadata. Later legacy
-   // adapters may add those optional properties as undefined. Omit only
-   // these inapplicable audit keys on an integer question; never coerce
-   // the answer, signature, evidence, profile or other unknown values.
-   if(question.mk5Audit?.type==='numeric'&&question.answerRat.d===1){
-     const omitted=[];
-     for(const key of ['numerator','denominator']){
-       if(Object.hasOwn(question.mk5Audit,key)&&question.mk5Audit[key]===undefined){delete question.mk5Audit[key];omitted.push(key)}
-     }
-     if(omitted.length)console.log('V306_OPTIONAL_AUDIT_FIELDS',JSON.stringify({type:question.mk5Audit.type,omitted,signature:question._signature}));
-   }
+   if(omissions.length)console.log('V306_QUESTION_WIRE_OPTIONALS',JSON.stringify({mode,paths:omissions}));
    const signature=question.sig||question._signature;
    b.currentItem={itemId:newAttemptItemId(),index:b.items.length+1,startedAt:Date.now(),checks:[],finalCorrect:false,firstTry:false,skipped:false,kind:'quiz',label:quizTitleForId(b.key),prompt:quizAttemptPrompt(question),correctAnswer:correctChoicePlain(question),correctAnswerHtml:question.correctHtml||null,answerMode:question.answerMode,explanation:question.ex||'',grade:5,topicId:'frac_to_mixed',sourceTopicId:question.sourceTopicId||'frac_to_mixed',questionSignature:signature,questionSubtype:g3QuestionSubtype(question)||null,rewardState:mk855NewRewardState(signature)};
    b.lastAnswerReward={xp:0,coins:0,bonus:''};

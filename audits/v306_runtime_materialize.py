@@ -21,6 +21,6 @@ replace('if(!state||typeof state!=="object")return false;normalizeQuestState(sta
 replace("function mk872ReadDraft(id=mk872ProfileId()){","function mk872ReadDraft(id=mk872ProfileId()){\n  if(window.mk306RuntimeActive?.())return window.mk306RuntimeReadDraft(id);")
 replace("function mk872DeleteDraft(id=mk872ProfileId()){","function mk872DeleteDraft(id=mk872ProfileId()){if(window.mk306RuntimeActive?.())return false;")
 replace("const draftRaw=JSON.stringify(d),rescueKey=JSON.stringify([profileId,d.attemptId]);","if(window.mk306RuntimeActive?.())return window.mk306RuntimeCaptureDraft(d);\n   const draftRaw=JSON.stringify(d),rescueKey=JSON.stringify([profileId,d.attemptId]);")
-replace("</body></html>",'<script src="audits/v306_idb_shadow_candidate.js"></script>\n<script src="audits/v306_runtime_bridge.js"></script>\n</body></html>')
+replace("</body></html>",'<script src="audits/v306_idb_shadow_candidate.js"></script>\n<script src="audits/v306_question_codec.js"></script>\n<script src="audits/v306_runtime_bridge.js"></script>\n</body></html>')
 p.write_bytes(s.encode("utf-8"))
 print("V306_ISOLATED_RUNTIME_SHA256",hashlib.sha256(p.read_bytes()).hexdigest())

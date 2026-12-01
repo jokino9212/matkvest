@@ -5,6 +5,9 @@ on:
     paths:
       - .github/workflows/v306-runtime-integration.yml
       - audits/v306_runtime_bridge.js
+      - audits/v306_question_codec.js
+      - audits/v306_question_codec_test.cjs
+      - audits/v306_question_matrix_browser.cjs
       - audits/v306_runtime_materialize.py
       - audits/v306_runtime_integration_browser.cjs
       - audits/v306_runtime_restart_browser.cjs
@@ -41,8 +44,19 @@ jobs:
           git diff --check
           npm ci
           npm install --no-save --no-package-lock playwright@1.56.1
+      - name: Generated question wire contract and cross-format matrix
+        run: |
+          node audits/v306_question_codec_test.cjs
+          node audits/v306_question_matrix_browser.cjs
       - name: Actual chest UI and real draft input through typed IndexedDB writer
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
         run: node audits/v306_runtime_integration_browser.cjs
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
+        with:
+          name: v306-stage1-question-matrix
+          path: audits/out/v306-question-matrix.json
+          if-no-files-found: warn
       - name: Independent actual application restart and resume
         if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
         run: node audits/v306_runtime_restart_browser.cjs
