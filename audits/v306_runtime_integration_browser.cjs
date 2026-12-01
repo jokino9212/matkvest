@@ -56,7 +56,9 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(await source(b),legacy);
   const denied=await b.evaluate(()=>{try{save();return null}catch(e){return e.code}});
   assert.equal(denied,'LEGACY_WRITE_DISABLED_IN_SYNTHETIC_RUNTIME');
-  pass('actual profile selection reads isolated IDB identity; untyped save denied');
+  const archiveDenied=await b.evaluate(()=>{try{indexedDB.open('matkvest-archive-refunds',1);return null}catch(e){return e.code}});
+  assert.equal(archiveDenied,'LEGACY_WRITE_DISABLED_IN_SYNTHETIC_RUNTIME');
+  pass('actual profile selection reads isolated IDB identity; untyped save and legacy archive open denied');
   // Test actual uncoordinated historical writer, not a claimed exclusion.
   const old=await ctx.newPage();await old.goto(url+'?historical_uncoordinated=1');
   await old.evaluate(()=>localStorage.setItem('__historical_late_write','changed'));
@@ -64,7 +66,11 @@ withMatkvestBrowser(async(browser,url)=>{
   const snapshot=await checkpoint(a);
   await a.evaluate(()=>{mk861FinishReveal();return mk861OpenChestTransaction()});
   assert.deepEqual(await checkpoint(a),snapshot);
-  pass('historical same-origin localStorage drift blocks further typed commits');
+  const reopened=await boot(ctx,address);
+  const rejected=await reopened.evaluate(()=>mk306Runtime.start({initialize:false}).then(()=>null,e=>e.code));
+  assert.equal(rejected,'HISTORICAL_SOURCE_CHANGED');
+  assert.deepEqual(await checkpoint(a),snapshot);
+  pass('historical same-origin localStorage drift blocks typed commits and persistent source binding rejects reactivation');
  }finally{await ctx.close()}
  // Separate context: a renderer fault after commit must not permit a second debit.
  const presentation=await browser.newContext({serviceWorkers:'block'});

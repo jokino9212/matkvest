@@ -32,6 +32,7 @@
  };
  const validateSeed=seed=>{
    if(!seed||seed.synthetic!==true||!validId(seed.sourceRevision)||!Array.isArray(seed.profiles)||!seed.profiles.length)throw fail('INVALID_SEED');
+   if(seed.legacySourceSha256!==undefined&&(typeof seed.legacySourceSha256!=='string'||!/^[a-f0-9]{64}$/.test(seed.legacySourceSha256)))throw fail('INVALID_SOURCE_DIGEST');
    const ids=new Set();
    for(const p of seed.profiles){checkProfile(p);if(ids.has(p.profileId))throw fail('DUPLICATE_PROFILE');ids.add(p.profileId)}
  };
@@ -73,7 +74,7 @@
      get('meta','authority',existing=>{
        if(existing)throw fail('ALREADY_INITIALIZED');
        for(const p of data.profiles)put('profiles',p.profileId,{revision:0,profile:p});
-       put('meta','authority',{schema:V,sourceRevision:data.sourceRevision,mode:'synthetic-shadow',epoch:0,phase:'open',freezeId:null});
+       put('meta','authority',{schema:V,sourceRevision:data.sourceRevision,mode:'synthetic-shadow',epoch:0,phase:'open',freezeId:null,...(data.legacySourceSha256?{legacySourceSha256:data.legacySourceSha256}:{})});
        done({initialized:true,count:data.profiles.length});
      });
    });
