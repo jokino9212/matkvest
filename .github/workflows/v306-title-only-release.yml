@@ -1,0 +1,52 @@
+name: v306 authorized title-only fix
+on:
+  push:
+    branches: [fix/v306-localstorage-quota]
+    paths:
+      - .github/workflows/v306-title-only-release.yml
+permissions:
+  contents: write
+jobs:
+  prepare:
+    if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-localstorage-quota'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 35a6934260e4eac8a72777328da7f867d8258684
+          persist-credentials: true
+      - name: Change only share metadata and worker fingerprint
+        run: |
+          set -euo pipefail
+          base=35a6934260e4eac8a72777328da7f867d8258684
+          release=release/v306-title-only-20261201
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$base"
+          test "$(git ls-remote origin refs/heads/$release | cut -f1)" = "$base"
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p=Path("index.html")
+          raw=p.read_bytes()
+          assert hashlib.sha256(raw).hexdigest()=="3e21deaf9f0aa6b4ba926e4dbdd8b7d04075f2992b4db81dbd37d0e0b7b28f2d"
+          old='<title>МатКвест — 1–2–3–4–5–6–7–8 класс</title>'.encode()
+          new='<title>МатКвест</title>\n<meta property="og:title" content="МатКвест">\n<meta property="og:site_name" content="МатКвест">\n<meta name="twitter:title" content="МатКвест">'.encode()
+          assert raw.count(old)==1
+          fixed=raw.replace(old,new)
+          assert hashlib.sha256(fixed).hexdigest()=="56bb211db43bdf1cee1723f90e59707229729e151c72fb54f95947b7c58efca9"
+          p.write_bytes(fixed)
+          PY
+          python3 audits/g7_stage12_sync_pwa.py
+          python3 audits/g7_stage12_sync_pwa.py --check
+          echo 'd3b3a1f8a0321bb85f380295a19e7152003ccaadc05ca5272dc3135a3b1191ba  sw.js' | sha256sum --check
+          git add -- index.html sw.js
+          test "$(git diff --cached --name-only)" = "$(printf 'index.html\nsw.js')"
+          test "$(git rev-parse :index.html)" = 2df819f14ae64473d9c2e099fae2971c3ff9da3b
+          test "$(git rev-parse :sw.js)" = 0c7676410a1911e6bcef0e04237eaabe831d1618
+          git diff --cached --check
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "fix(v306): show only MatKvest in tab and shared link title"
+          test "$(git rev-parse HEAD^)" = "$base"
+          git push origin HEAD:refs/heads/$release
+          echo "V306_TITLE_RELEASE $(git rev-parse HEAD)"
