@@ -398,7 +398,10 @@
  function checkLearningInput(){
    if(!ownedLearning(cache.get(selected))||!blockSession?.currentItem||answered||learningBusy)return null;
    const raw=quizInputRaw(q);
-   const ev=evaluateLearningAnswer(q,raw);
+   // The visible preflight retains the legacy friendly validation; the
+   // stricter typed raw shape is checked again inside the transaction.
+   if((q.answerMode??'choice')==='choice')return null;
+   const ev=quizInputEvaluation(q,raw);
    if(!ev.valid){const fb=document.getElementById('qfb');if(fb)fb.textContent=ev.message;return null}
    return learningCommand('learning.check',{attemptId:blockSession.attemptId,itemId:blockSession.currentItem.itemId,raw});
  }

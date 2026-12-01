@@ -412,7 +412,7 @@ withMatkvestBrowser(async(browser,url)=>{
      if(!wrongExercised){
       const wrong=question.choices.findIndex((c,i)=>i!==right);
       await a.locator('.answers > .answer').nth(wrong).click();
-      await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='learning.check');
+      await a.waitForFunction(i=>document.querySelectorAll('.answers > .answer')[i]?.disabled===true,wrong);
       await a.evaluate(()=>mk306Runtime.flush());
       const rejected=await read(a,id);
       assert.equal(rejected.profile.activeAttempt.done,pos);
@@ -438,7 +438,9 @@ withMatkvestBrowser(async(browser,url)=>{
     }
     await a.locator('#quizNext').waitFor({timeout:8000});
     const answered=await read(a,id);assert.equal(answered.profile.activeAttempt.done,pos+1);
+    const previousItem=answered.profile.activeAttempt.items.at(-1).itemId;
     await a.locator('#quizNext').click();
+    if(pos+1<total)await a.waitForFunction(old=>blockSession?.currentItem?.itemId&&blockSession.currentItem.itemId!==old,previousItem);
    }
    await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='stage.complete');
    await a.evaluate(()=>mk306Runtime.flush());
