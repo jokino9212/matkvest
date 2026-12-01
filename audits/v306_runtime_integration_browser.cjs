@@ -8,6 +8,7 @@ async function boot(ctx,address){
  await p.addInitScript(()=>sessionStorage.setItem('mk306_runtime_fixture','synthetic'));
  await p.goto(address);await p.waitForFunction(()=>mk854HistoryReady&&typeof mk306Runtime?.start==='function');
  await p.waitForLoadState('load');await p.evaluate(()=>mk305FlushWrites());
+ assert.deepEqual(await p.evaluate(()=>({title:document.title,og:document.querySelector('meta[property="og:title"]')?.content,twitter:document.querySelector('meta[name="twitter:title"]')?.content})),{title:'МатКвест',og:'МатКвест',twitter:'МатКвест'});
  return p;
 }
 const init=(p,initialize)=>p.evaluate(initialize=>mk306Runtime.start({initialize}),initialize);
