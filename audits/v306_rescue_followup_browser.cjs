@@ -41,7 +41,8 @@ withMatkvestBrowser(async(browser,url)=>{
    const key=mk872DraftKey(),old=localStorage.getItem(key),original=Storage.prototype.setItem;
    const field=document.getElementById('quizFracNum');field.value='987';
    Storage.prototype.setItem=function(k,v){if(k===key)throw new DOMException('test quota','QuotaExceededError');return original.call(this,k,v)};
-   try{return {ok:mk872PersistDraft(),key,old,after:localStorage.getItem(key)}}finally{Storage.prototype.setItem=original}
+   window.mk306TestRestoreDraftWriter=()=>{Storage.prototype.setItem=original};
+   return {ok:mk872PersistDraft(),key,old,after:localStorage.getItem(key)};
   });
   assert.equal(failed.ok,false);assert.equal(failed.old,failed.after);
   await a.locator('#mk306-quota-rescue').waitFor();
@@ -71,13 +72,46 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(full.complete,false);assert.equal(full.automaticImport,false);
   assert.equal(full.archiveEvidence.status,'captured_readonly');assert(full.archiveEvidence.rows.some(x=>x.key===fixture.receipt));
   assert.deepEqual(full.archiveEvidence,pre);
+  assert(full.unsavedDrafts.some(x=>x.profileId===fixture.id&&JSON.parse(x.raw).view.fields.some(f=>f.key==='quizFracNum'&&f.value==='987')));
   assert.deepEqual(await a.evaluate(()=>mk306ReadArchiveRescueEvidence()),pre);
   assert.equal(full.snapshots.find(x=>x.key===failed.key).raw,failed.old);
   console.log('V306_RESCUE_FOLLOWUP_PASS archive read-only exact receipt and explicit second download');
-  const recovered=await a.evaluate(()=>({ok:mk872PersistDraft(),data:mk306QuotaRescueData(),draft:mk872ReadDraft()}));
+  assert.equal(await a.evaluate(key=>localStorage.getItem(key),failed.key),failed.old,'Persistent fault must leave original bytes unchanged');
+  const recovered=await a.evaluate(()=>{window.mk306TestRestoreDraftWriter();return {ok:mk872PersistDraft(),data:mk306QuotaRescueData(),draft:mk872ReadDraft()}});
   assert.equal(recovered.ok,true);
   assert(!recovered.data.unsavedDrafts.some(x=>x.profileId===fixture.id));
   assert(recovered.draft.view.fields.some(f=>f.key==='quizFracNum'&&f.value==='987'));
   console.log('V306_RESCUE_FOLLOWUP_PASS successful retry clears only corresponding volatile draft');
+  // Native quota, no Storage monkey patch: fill remaining space down to
+  // a one-character increment, then make the actual draft substantially larger.
+  const native=await a.evaluate(()=>{
+   const key=mk872DraftKey(),old=localStorage.getItem(key),filler='__mk306_native_quota_test';
+   localStorage.setItem(filler,'');
+   let lo=0,hi=16*1024*1024;
+   while(lo<hi){
+    const mid=Math.ceil((lo+hi)/2);
+    try{localStorage.setItem(filler,'x'.repeat(mid));lo=mid}
+    catch(e){if(e.name!=='QuotaExceededError')throw e;hi=mid-1}
+   }
+   localStorage.setItem(filler,'x'.repeat(lo));
+   let quota=false;
+   try{localStorage.setItem(filler,'x'.repeat(lo+1))}catch(e){if(e.name!=='QuotaExceededError')throw e;quota=true}
+   const field=document.getElementById('quizFracNum');
+   field.value='123456789'.repeat(100);
+   const entered=field.value,ok=mk872PersistDraft();
+   return {key,old,after:localStorage.getItem(key),quota,ok,entered,fill:lo};
+  });
+  assert.equal(native.quota,true);assert(native.fill>0);assert.equal(native.ok,false);
+  assert.equal(native.after,native.old);
+  const rescue=await download(a,'Скачать аварийную копию');
+  assert.equal(rescue.snapshots.find(x=>x.key===native.key).raw,native.old);
+  assert(rescue.unsavedDrafts.some(x=>x.profileId===fixture.id&&JSON.parse(x.raw).view.fields.some(f=>f.key==='quizFracNum'&&f.value===native.entered)));
+  assert(!rescue.snapshots.some(x=>x.key==='__mk306_native_quota_test'));
+  assert.equal(await a.evaluate(()=>!!mk872Dialog),false);
+  const retry=await a.evaluate(()=>{localStorage.removeItem('__mk306_native_quota_test');return {ok:mk872PersistDraft(),raw:localStorage.getItem(mk872DraftKey()),data:mk306QuotaRescueData()}});
+  assert.equal(retry.ok,true);
+  assert(JSON.parse(retry.raw).view.fields.some(f=>f.key==='quizFracNum'&&f.value===native.entered));
+  assert.equal(retry.data.unsavedDrafts.length,0);
+  console.log('V306_RESCUE_FOLLOWUP_PASS genuine localStorage quota during active draft, offline download and retry');
  }finally{await ctx.close()}
 }).catch(e=>{console.error(e);process.exitCode=1});
