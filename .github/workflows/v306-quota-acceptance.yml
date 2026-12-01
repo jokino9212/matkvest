@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/v306-quota-acceptance.yml
       - audits/v306-localstorage-quota-candidate.patch
+      - audits/v305_serialization_legacy_browser.cjs
+      - audits/v306_quota_pwa_upgrade_browser.cjs
 permissions:
   contents: read
 jobs:
@@ -20,6 +22,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Materialize patch in disposable checkout
+        id: materialize
         shell: bash
         run: |
           set -euo pipefail
@@ -140,7 +143,16 @@ jobs:
           node audits/v305_serialization_hardening_browser.cjs
           node audits/v305_serialization_legacy_browser.cjs
       - name: Existing reward rendering and item categories
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
         run: node audits/v306_chest_item_types_browser.cjs
+      - name: Actual old runtime to hotfix PWA upgrade, offline export and existing IndexedDB schema
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
+        run: node audits/v306_quota_pwa_upgrade_browser.cjs
+      - name: Corrupt storage and verified backup recovery
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
+        run: |
+          node audits/stage26_corrupt_storage_browser.cjs
+          node audits/stage26_verified_recovery_browser.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: v306-quota-isolated-candidate-not-for-deploy
