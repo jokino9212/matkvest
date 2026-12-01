@@ -87,7 +87,7 @@
    if(!ev.ok){
      rs.wrongAnswerKeys.push(key);rs.wrongAttempts++;rs.rewardEligibility=rs.wrongAttempts===1?'half':'none';
      const want=Math.max(0,Math.min(mk855PenaltyStep(rs.wrongAttempts,false),mk855PenaltyCap(false)-rs.penaltyApplied)),actual=Math.min(want,p.xp);
-     rs.penaltyApplied+=actual;p.xp-=actual;p.streak=0;p.mistakes=Number(p.mistakes||0)+1;xp=-actual;
+     rs.penaltyApplied+=actual;p.xp-=actual;p.streak=0;p.mistakes=Number(p.mistakes||0)+1;xp=actual===0?0:-actual;
      d.values.quizPenalty=true;
      d.view={fields:fieldsFor(question,raw,false,true),wrongChoices:[],message:'Пока неверно. Попробуй ещё раз.'};
    }else{

@@ -273,6 +273,7 @@ withMatkvestBrowser(async(browser,url)=>{
  try{
   const a=await boot(full,address),seeded=await init(a,true),id=seeded.selected,other=seeded.profiles.find(([x])=>x!==id)[0];
   const initial=await read(a,id),untouched=await read(a,other),legacy=await source(a);
+  assert.equal(initial.profile.xp,0,'Fixture must exercise zero XP penalty without negative zero');
   await a.evaluate(()=>openGrade(5));
   const started=await a.evaluate(()=>startG5QuizStage('frac_to_mixed',0));
   assert.equal(started?.committed,true,JSON.stringify(await status(a)));
@@ -291,6 +292,7 @@ withMatkvestBrowser(async(browser,url)=>{
   catch(e){console.error('V306_LEARNING_CHECK_DIAGNOSTICS',JSON.stringify(await a.evaluate(()=>({status:mk306Runtime.status(),q,raw:quizInputRaw(q),evaluation:quizInputEvaluation(q,quizInputRaw(q)),answered,blockSession,button:document.getElementById('quizCheck')?.outerHTML,feedback:document.getElementById('qfb')?.textContent,handler:checkQuizInput.toString().slice(0,2000)}))));throw e}
   assert.equal(await a.evaluate(()=>mk306Runtime.flush()),true);
   const wrong=await read(a,id);
+  assert.equal((await status(a)).lastCommitted.result.xp,0);assert.equal(Object.is((await status(a)).lastCommitted.result.xp,-0),false);
   assert.equal(wrong.profile.xp,Math.max(0,initial.profile.xp-2));assert.equal(wrong.profile.coins,initial.profile.coins);
   assert.equal(wrong.profile.mistakes,(initial.profile.mistakes||0)+1);assert.equal(wrong.profile.activeAttempt.done,0);
   assert.equal(await a.evaluate(()=>checkQuizInput()),null);assert.equal((await status(a)).lastError,'DUPLICATE_ANSWER');
