@@ -229,7 +229,12 @@ withMatkvestBrowser(async(browser,url)=>{
    if(i+1<total)await a.locator('#quizNext').click();
   }
   await a.evaluate(()=>mk305FlushWrites());
-  const seeded=await init(a,true),id=seeded.selected,before=await read(a,id),legacy=await source(a);
+  const seeded=await init(a,true),id=seeded.selected,legacy=await source(a);
+  // Persist the actual settled draft before completion, so deletion is nonvacuous.
+  await a.evaluate(()=>mk872PersistDraft());
+  assert.equal(await a.evaluate(()=>mk306Runtime.flush()),true);
+  const before=await read(a,id);
+  assert(before.draft&&before.draft.attemptId===before.profile.activeAttempt.id);
   assert.equal(before.profile.activeAttempt.done,total);assert.equal(before.profile.activeAttempt.correct,total);
   const completed=await a.evaluate(()=>finishBlock());
   assert.equal(completed?.committed,true,JSON.stringify(await status(a)));
@@ -239,7 +244,12 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(after.profile.activeAttempt,null);assert.equal(after.draft,undefined);
   assert.equal(after.profile.attemptHistory.filter(r=>r.id===completed.attemptId&&r.status==='finished').length,1);
   assert.equal(await a.evaluate(()=>finishBlock()),null);
+  await a.evaluate(d=>mk306RuntimeCaptureDraft(d),before.draft);
+  assert.equal(await a.evaluate(()=>mk306Runtime.flush()),false);
+  assert.equal((await status(a)).lastError,'ATTEMPT_ALREADY_COMPLETED');
   assert.deepEqual(await read(a,id),after);assert.equal(await source(a),legacy);
+  const progress=await a.evaluate(key=>state.courseProgress[courseKey(key)],before.profile.activeAttempt.key);
+  assert.equal(progress.best[0],total);assert.equal(progress.bonus[0],true);
   const receipts=JSON.parse((await checkpoint(a)).raw).records.receipts;
   assert(receipts.some(([k,r])=>k==='attempt:'+id+':'+completed.attemptId&&r.operationId===completed.operationId));
   pass('actual G5 stage completion from durable real answers commits result, bonus, quest update and attempt fence once');
