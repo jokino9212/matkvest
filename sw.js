@@ -1,5 +1,10 @@
 const CACHE_NAME = "matkvest-iphone-v306";
-const APP_BUILD_HASH = "7e6e2b8de44e1eb4888b34f012288c32e24643eafe9c350fe79e9881935cb318";
+const APP_BUILD_HASH = "3e21deaf9f0aa6b4ba926e4dbdd8b7d04075f2992b4db81dbd37d0e0b7b28f2d";
+// Identify the actual controlling worker, not merely a downloaded cache snapshot.
+self.addEventListener('message', event => {
+  if (event.data?.type !== 'MK306_QUOTA_BUILD' || !event.ports?.[0]) return;
+  event.ports[0].postMessage({type:'MK306_QUOTA_BUILD',hash:APP_BUILD_HASH});
+});
 const AVATAR_FILES = [
   "./assets/source/avatars/avatar_clash_king.svg",
   "./assets/source/avatars/av_mq_ivy_cartographer-v3.webp",

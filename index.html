@@ -9941,6 +9941,21 @@ function mk305QuarantineLegacy(raw){
  localStorage.setItem(MK305_LEGACY_QUARANTINE+crypto.randomUUID(),raw);
  try{rewardPop("Данные старой вкладки сохранены отдельно. Обновите старую вкладку.");mk305ShowLegacyRescue()}catch(_){}
 }
+// v306-quota: only compatibility checkpoints may be evicted on quota failure.
+function mk306IsQuotaError(error){
+ return error?.name==="QuotaExceededError"||error?.name==="NS_ERROR_DOM_QUOTA_REACHED";
+}
+function mk306WriteAuthorityWithQuotaFallback(doc){
+ for(;;){
+  try{localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));return}
+  catch(error){
+   if(!mk306IsQuotaError(error)||!doc.history.length)throw error;
+   // This is a draft document, not the previously persisted authority.
+   // Never trim current profiles, consumed IDs, pending events, or quarantine.
+   doc.history.shift();
+  }
+ }
+}
 function mk305PublishProfiles(next,{consumed=null,reconciledRaw=null,replacement=false}={}){
  let old;
  try{old=mk305ReadAuthority()}catch(e){
@@ -9964,17 +9979,21 @@ function mk305PublishProfiles(next,{consumed=null,reconciledRaw=null,replacement
  }
  const clean=mk305Clone(next);
  for(const p of Object.values(clean))delete p[MK305_LEGACY_REV];
+ // Idempotent replay after a crash must not create another full checkpoint.
+ const nextConsumed=replacement?[]:(consumed||old.consumed).slice(-256);
+ if(!replacement&&old.revision!==null&&previous===mk305LegacyProjection(old)&&
+    mk305Same(clean,old.profiles)&&mk305Same(nextConsumed,old.consumed))return;
  const history=replacement?[]:[...old.history,{revision:old.revision,profiles:old.profiles}].slice(-16);
  // The bounded compatibility window never compromises the protected current state.
  // Older or ambiguous legacy snapshots are quarantined instead of guessed.
  while(history.length&&JSON.stringify(history).length>1024*1024)history.shift();
  const doc={schema:1,revision:crypto.randomUUID(),profiles:clean,history,
-  consumed:replacement?[]:(consumed||old.consumed).slice(-256)};
+  consumed:nextConsumed};
  const projected=mk305LegacyProjection(doc);
  // Write the compatibility projection first, then commit the authoritative record.
  // If the latter fails, restore only our own projection; never roll back a third-party write.
  localStorage.setItem("mq4_profiles",projected);
- try{localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc))}
+ try{mk306WriteAuthorityWithQuotaFallback(doc)}
  catch(e){
   if(localStorage.getItem("mq4_profiles")===projected){
    try{if(previous===null)localStorage.removeItem("mq4_profiles");else localStorage.setItem("mq4_profiles",previous)}catch(_){}
@@ -11279,7 +11298,114 @@ if(cleanupLegacyImportDuplicates()){
  }catch(e){}
 }
 let lastStorageErrorAt=0;
+// This is an explicit rescue export, NOT an automatic import/merge.
+// Keep it available while the tab is alive, even when localStorage is full.
+// Additional candidate only: retain exact failed draft bytes without writing storage.
+const mk306FailedDrafts=new Map();
+const mk306RescueClickTargets=new WeakSet();
+function mk306QuotaRescueData(){
+ const snapshots=[];
+ for(const key of Object.keys(localStorage)){
+  if(key==="mq4"||key.startsWith("mq4_")||key==="mk_v877_corrupt_profiles_rescue"||key===APP_SETTINGS_KEY||key.startsWith("mk872_learning_draft_v1_")){
+   snapshots.push({key,raw:localStorage.getItem(key)});
+  }
+ }
+ return {format:"matkvest_quota_rescue_v1",automaticImport:false,capturedAt:new Date().toISOString(),
+  snapshots,unsavedDrafts:Array.from(mk306FailedDrafts.values()),archiveEvidence:{status:"not_collected"},complete:false,currentProfile,volatileProfiles:mk305Clone(profiles),volatileState:mk305Clone(state),volatileBaseline:mk305Clone(mk305LocalProfiles)};
+}
+// Only links created by this explicit rescue handler may bypass the lesson exit guard.
+function mk306DownloadRescue(data,filename){
+ const host=document.getElementById("mk306-quota-rescue");
+ if(!host)throw Error("RESCUE_HOST_UNAVAILABLE");
+ const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json;charset=utf-8"});
+ const url=URL.createObjectURL(blob),link=document.createElement("a");
+ link.href=url;link.download=filename;mk306RescueClickTargets.add(link);host.appendChild(link);
+ try{link.click()}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500)}
+}
+// Read-only existing IDB. Do not initialize a missing database during rescue.
+async function mk306ReadArchiveRescueEvidence(){
+ if(typeof indexedDB?.databases!=="function")throw Error("ARCHIVE_ENUMERATION_UNAVAILABLE");
+ const entry=(await indexedDB.databases()).find(d=>d.name==="matkvest-archive-refunds");
+ if(!entry||entry.version!==1)throw Error("ARCHIVE_DATABASE_UNAVAILABLE");
+ const db=await new Promise((ok,bad)=>{
+  const req=indexedDB.open(entry.name,entry.version);let rejected=false;
+  const timer=setTimeout(()=>{rejected=true;bad(Error("ARCHIVE_OPEN_TIMEOUT"))},4000);
+  req.onupgradeneeded=()=>req.transaction.abort();
+  req.onblocked=()=>{clearTimeout(timer);rejected=true;bad(Error("ARCHIVE_OPEN_BLOCKED"))};
+  req.onerror=()=>{clearTimeout(timer);bad(req.error)};
+  req.onsuccess=()=>{clearTimeout(timer);if(rejected){req.result.close();return}ok(req.result)};
+ });
+ try{
+  if(Array.from(db.objectStoreNames).join(",")!=="refunds")throw Error("UNKNOWN_ARCHIVE_SCHEMA");
+  const rows=await new Promise((ok,bad)=>{
+   const tx=db.transaction("refunds","readonly"),store=tx.objectStore("refunds"),out=[];
+   if(store.keyPath!=="receipt.transactionId"||store.autoIncrement||store.indexNames.length){tx.abort();bad(Error("UNKNOWN_ARCHIVE_SCHEMA"));return}
+   const req=store.openCursor();
+   req.onsuccess=()=>{
+    try{
+     const c=req.result;if(!c)return;
+     // The actual v306 record is plain JSON. Reject unsupported values instead
+     // of silently converting them (Date, Map, undefined, nonfinite values).
+     const verify=(v,stack=new Set())=>{
+      if(v===null||typeof v==="string"||typeof v==="boolean"||typeof v==="number"&&Number.isFinite(v)&&!Object.is(v,-0))return;
+      if(!v||typeof v!=="object"||stack.has(v))throw Error("UNSUPPORTED_ARCHIVE_VALUE");
+      stack.add(v);
+      try{
+       if(Array.isArray(v)){
+        if(Object.keys(v).length!==v.length)throw Error("UNSUPPORTED_ARCHIVE_VALUE");
+        for(let i=0;i<v.length;i++){if(!Object.hasOwn(v,i))throw Error("UNSUPPORTED_ARCHIVE_VALUE");verify(v[i],stack)}
+       }else{
+        if(Object.getPrototypeOf(v)!==Object.prototype)throw Error("UNSUPPORTED_ARCHIVE_VALUE");
+        for(const key of Object.keys(v))verify(v[key],stack);
+       }
+      }finally{stack.delete(v)}
+     };
+     verify(c.value);
+     const json=JSON.stringify(c.value);
+     if(typeof c.primaryKey!=="string"||c.value?.receipt?.transactionId!==c.primaryKey)throw Error("INVALID_ARCHIVE_KEY");
+     out.push({key:c.primaryKey,raw:json});c.continue();
+    }catch(error){try{tx.abort()}catch(_){}bad(error)}
+   };
+   tx.oncomplete=()=>ok(out);tx.onabort=()=>bad(tx.error||Error("ARCHIVE_READ_ABORTED"));
+  });
+  return {status:"captured_readonly",database:db.name,version:db.version,store:"refunds",keyPath:"receipt.transactionId",rows};
+ }finally{db.close()}
+}
+function mk306ShowQuotaRescue(){
+ if(!document.body){document.addEventListener("DOMContentLoaded",mk306ShowQuotaRescue,{once:true});return}
+ if(document.getElementById("mk306-quota-rescue"))return;
+ const host=document.createElement("aside");host.id="mk306-quota-rescue";
+ host.setAttribute("role","alert");
+ host.style.cssText="position:fixed;left:8px;right:8px;bottom:8px;z-index:2147483647;padding:12px;background:#fff0e5;color:#641e10;border:2px solid #b23c18;border-radius:10px;font:14px/1.45 system-ui;max-width:760px;margin:auto";
+ const message=document.createElement("div");
+ message.textContent="Хранилище переполнено. Часть изменений могла остаться только в памяти вкладки. Не закрывайте и не обновляйте страницу, не очищайте данные сайта. Сохраните аварийную копию и прекратите занятия до восстановления.";
+ const button=document.createElement("button");button.type="button";button.className="btn";button.textContent="Скачать аварийную копию";
+ button.onclick=()=>{try{mk306DownloadRescue(mk306QuotaRescueData(),"МатКвест - аварийная копия.json")}catch(error){message.textContent="Не удалось подготовить копию. Не закрывайте вкладку. "+String(error?.name||"Ошибка")}};
+ const note=document.createElement("div");
+ note.textContent="Обычная аварийная копия включает сохранённые и не записанные черновики, но не архивную базу возвратов.";
+ const archive=document.createElement("button");archive.type="button";archive.className="btn";archive.textContent="Подготовить копию с архивными возвратами";
+ let prepared=null;
+ archive.onclick=async()=>{
+  if(prepared){
+   try{mk306DownloadRescue(prepared,"МатКвест - копия с архивными возвратами.json");prepared=null;archive.textContent="Подготовить копию с архивными возвратами";note.textContent="Копия была подготовлена и отправлена на скачивание. При необходимости подготовьте новый снимок."}
+   catch(error){note.textContent="Не удалось скачать подготовленную копию. Не закрывайте вкладку."}
+   return;
+  }
+  archive.disabled=true;
+  try{
+   const first=mk306QuotaRescueData(),evidence=await mk306ReadArchiveRescueEvidence(),last=mk306QuotaRescueData();
+   prepared={...last,archiveEvidence:evidence,observedLocalStable:JSON.stringify(first.snapshots)===JSON.stringify(last.snapshots),
+    firstCapturedAt:first.capturedAt,complete:false};
+   note.textContent="Копия подготовлена. Это исходные данные для восстановления, а не проверенная миграция. Скачайте её отдельной кнопкой.";
+   archive.textContent="Скачать копию с архивными возвратами";
+  }catch(error){note.textContent="Архивная база недоступна. Скачайте обычную аварийную копию. Не закрывайте вкладку."}
+  finally{archive.disabled=false}
+ };
+ mk306RescueClickTargets.add(button);mk306RescueClickTargets.add(archive);
+ host.append(message,button,note,archive);document.body.appendChild(host);
+}
 function reportStorageError(error,notify=false){
+ if(mk306IsQuotaError(error)){try{mk306ShowQuotaRescue()}catch(_){}}
  try{console.error("МатКвест: не удалось сохранить данные в localStorage",error)}catch(e){}
  if(notify&&Date.now()-lastStorageErrorAt>4000){
    lastStorageErrorAt=Date.now();
@@ -26742,20 +26868,22 @@ function mk861RestoreStorageSnapshot(snapshot){
 }
 function mk861CommitProfileState(next){
  if(mkV877CorruptProfiles||!mk305InsideWrite)return false;
- const oldState=state,oldProfiles=profiles,snapshot=mk861StorageSnapshot();
+ let nextProfiles;
  try{
   normalizeProfileShopData(next,{syncRewards:false});mk861NormalizeChestProfile(next);ensureProfileIdentity(next,{touch:true});
-  const nextProfiles={...profiles,[currentProfile]:next};
+  nextProfiles={...profiles,[currentProfile]:next};
+  // The protected authority is the commit boundary. Its writer handles projection rollback.
   mkV877ProtectedSet("mq4_profiles",JSON.stringify(nextProfiles));
-  mkV877ProtectedSet("mq4_current_profile",currentProfile);
-  mkV877ProtectedSet("mq4",JSON.stringify(next));
-  profiles=nextProfiles;state=next;stats();return true;
  }catch(e){
-  state=oldState;profiles=oldProfiles;
-  try{mk861RestoreStorageSnapshot(snapshot);mk305LocalProfiles=mk305ReadProfiles()}catch(_rollbackError){}
   try{reportStorageError(e,true)}catch(_reportError){}
   return false;
  }
+ // An optional legacy mirror or renderer failure must not undo a committed reward.
+ profiles=nextProfiles;state=next;
+ try{mkV877ProtectedSet("mq4_current_profile",currentProfile)}catch(e){try{reportStorageError(e,false)}catch(_){}}
+ try{mkV877ProtectedSet("mq4",JSON.stringify(next))}catch(e){try{reportStorageError(e,false)}catch(_){}}
+ try{stats()}catch(e){try{console.error("МатКвест: награда сохранена, ошибка отображения",e)}catch(_){}}
+ return true;
 }
 function mk861OpenChestTransaction(){return mk305WithProfileTransaction(mk305OpenChestLocked)}
 function mk305OpenChestLocked(){
@@ -28288,7 +28416,16 @@ function mk872PersistDraft(){
    stage:type==='block'?blockSession.stageIndex:null,
    updatedAt:Date.now(),title:type==='block'?attemptTitle(blockSession.key):(quickMeta(quickTrainerId)?.title||'Быстрый тренажёр'),
    view:type==='block'?mk872ExerciseView(node,!blockSession.currentItem):null,values};
-  localStorage.setItem(mk872DraftKey(profileId),JSON.stringify(d));return true;
+     const draftRaw=JSON.stringify(d),rescueKey=JSON.stringify([profileId,d.attemptId]);
+   try{localStorage.setItem(mk872DraftKey(profileId),draftRaw)}
+   catch(error){
+    if(mk306IsQuotaError(error)){
+     mk306FailedDrafts.set(rescueKey,{profileId,attemptId:d.attemptId,raw:draftRaw});
+     try{reportStorageError(error,true)}catch(_){}
+    }
+    throw error;
+   }
+   mk306FailedDrafts.delete(rescueKey);return true;
  }catch(e){console.warn('МатКвест: не удалось сохранить черновик попытки',e);return false}
  finally{mk872Saving=false}
 }
@@ -28554,6 +28691,7 @@ document.addEventListener('input',()=>mk872ScheduleSave(),true);
 document.addEventListener('change',()=>mk872ScheduleSave(),true);
 document.addEventListener('click',event=>{
  if(mk872Dialog)return;
+ if(mk306RescueClickTargets.has(event.target))return;
  if(event.target?.closest?.('#mk872AvatarViewer'))return;
  if(!mk872HasActiveLearning())return;
  if(event.target===overlay)return;
