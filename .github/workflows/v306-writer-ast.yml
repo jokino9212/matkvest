@@ -1,0 +1,34 @@
+name: v306 conservative syntax writer census
+on:
+  push:
+    branches: [fix/v306-localstorage-quota]
+    paths:
+      - .github/workflows/v306-writer-ast.yml
+      - audits/v306_writer_ast.cjs
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-localstorage-quota'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Analyze unchanged legacy runtime with pinned parser
+        run: |
+          test "$(git rev-parse HEAD:index.html)" = "$(git rev-parse 6eb9b1d12cc49d6c91fe444f531192855022ff3d:index.html)"
+          npm ci
+          npm install --no-save --no-package-lock acorn@8.15.0
+          node audits/v306_writer_ast.cjs
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: v306-writer-ast-unreviewed
+          path: v306-writer-ast.json
+          if-no-files-found: error
