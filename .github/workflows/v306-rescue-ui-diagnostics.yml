@@ -1,0 +1,55 @@
+name: v306 rescue UI focused diagnostics
+on:
+  push:
+    branches: [fix/v306-localstorage-quota]
+    paths:
+      - .github/workflows/v306-rescue-ui-diagnostics.yml
+      - audits/v306_rescue_followup_materialize.py
+      - audits/v306_rescue_followup_browser.cjs
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-localstorage-quota'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Materialize separate follow-up over exact accepted hotfix
+        id: materialize
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD:index.html)" = "$(git rev-parse 6eb9b1d12cc49d6c91fe444f531192855022ff3d:index.html)"
+          test "$(git rev-parse HEAD:audits/v306-localstorage-quota-candidate.patch)" = "$(git rev-parse 4f59641c3f9284b3f03cb72f193e12a2609998f2:audits/v306-localstorage-quota-candidate.patch)"
+          git apply --check audits/v306-localstorage-quota-candidate.patch
+          git apply audits/v306-localstorage-quota-candidate.patch
+          python3 audits/v306_rescue_followup_materialize.py
+          python3 audits/g7_stage12_sync_pwa.py
+          python3 audits/g7_stage12_sync_pwa.py --check
+          git diff --check
+          npm ci
+          npm install --no-save --no-package-lock playwright@1.56.1
+      - name: Inspect exact download and training capture source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("index.html").read_text()
+          for needle in ["function downloadJsonObject","function mk872RequestExit","function mk872HasActiveLearning","addEventListener('click'","addEventListener(\"click\""]:
+              print("SOURCE PROBE",needle)
+              offset=0
+              while True:
+                  pos=s.find(needle,offset)
+                  if pos<0:break
+                  line=s.count("\n",0,pos)+1
+                  segment=s[max(0,pos-150):pos+1600]
+                  if needle.startswith("function") or "mk872" in segment or "learning" in segment.lower():
+                      print(line,segment[:1600])
+                  offset=pos+len(needle)
+          PY
+      - name: Native draft failure, actual downloads and read-only archive
+        run: node audits/v306_rescue_followup_browser.cjs
