@@ -18,7 +18,7 @@ const mk306FailedDrafts=new Map();
 function mk306QuotaRescueData(){""")
 replace('key==="mk_v877_corrupt_profiles_rescue"||key===APP_SETTINGS_KEY','key==="mk_v877_corrupt_profiles_rescue"||key===APP_SETTINGS_KEY||key.startsWith("mk872_learning_draft_v1_")')
 replace('snapshots,currentProfile,volatileProfiles:', '''snapshots,unsavedDrafts:Array.from(mk306FailedDrafts.values()),archiveEvidence:{status:"not_collected"},complete:false,currentProfile,volatileProfiles:''')
-replace("   localStorage.setItem(mk872DraftKey(profileId),JSON.stringify(d));return true;","""   const draftRaw=JSON.stringify(d),rescueKey=JSON.stringify([profileId,d.attemptId]);
+replace("localStorage.setItem(mk872DraftKey(profileId),JSON.stringify(d));return true;","""   const draftRaw=JSON.stringify(d),rescueKey=JSON.stringify([profileId,d.attemptId]);
    try{localStorage.setItem(mk872DraftKey(profileId),draftRaw)}
    catch(error){
     if(mk306IsQuotaError(error)){
