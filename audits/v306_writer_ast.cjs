@@ -104,10 +104,20 @@ while(queue.length){const id=queue.pop();for(const from of reverse.get(id)||[])i
 report.reachable=report.functions.filter(f=>reach.has(f.id));
 report.rootNamesFound=[...roots].filter(n=>names.has(n));
 report.rootNamesMissing=[...roots].filter(n=>!names.has(n));
+// Smaller actionable slice: identifier calls to known v306 writers, with
+// enclosing function identity, line and call location. Still not binding resolution.
+const byId=new Map(report.functions.map(f=>[f.id,f]));
+report.directRootCallers={};
+for(const name of roots){
+ const calls=report.calls.filter(c=>c.kind==='identifier_call'&&c.name===name);
+ report.directRootCallers[name]=calls.map(c=>({caller:byId.get(c.from)?.name||'(anonymous/root)',callerId:c.from,file:c.file,line:c.line,column:c.column}));
+}
+report.directRootCallerCount=Object.values(report.directRootCallers).reduce((n,a)=>n+a.length,0);
 report.limitations=['Names are not lexical binding resolution; overloaded names and member calls overapproximate.','Nested function containment and argument references are candidates, not execution.','Dynamic aliases, inline HTML handlers and external scripts require separate review.','Uncoordinated historical tabs are not fenced by static analysis.'];
 const out=JSON.stringify(report);
 fs.writeFileSync('v306-writer-ast.json',out);
 console.log('V306_WRITER_AST',JSON.stringify({files:report.files.length,units:report.units.length,functions:report.functions.length,calls:report.calls.length,sinks:report.sinks.length,reachable:report.reachable.length,ambiguousCalls:report.calls.filter(c=>c.ambiguous).length,unresolvedDynamic:report.unresolvedDynamic.length,parseErrors:report.parseErrors,rootNamesFound:report.rootNamesFound,rootNamesMissing:report.rootNamesMissing,sha256:sha(out)}));
+console.log('V306_DIRECT_WRITER_CALLERS',JSON.stringify(report.directRootCallers));
 const known=report.reachable.filter(f=>f.file==='index.html'&&f.name&&!roots.has(f.name));
 console.log('V306_WRITER_AST_NAMED_REACHABLE',JSON.stringify(known.map(f=>({name:f.name,line:f.line}))));
 assertGate();
