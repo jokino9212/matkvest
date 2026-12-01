@@ -125,7 +125,7 @@
            next.coins+=op.deltaCoins;next.xp+=op.deltaXp;checkProfile(next);
            const revision=record.revision+1;
            const receipt={fingerprint,operationId:op.id,profileId:op.profileId,revision,coins:next.coins,xp:next.xp};
-           put('profiles',op.profileId,{revision,profile:next});
+           put('profiles',op.profileId,{...record,revision,profile:next});
            put('receipts',op.id,receipt);
            if(abortBeforeCommit){abort(fail('INJECTED_ABORT'));return}
            done({...receipt,replayed:false});

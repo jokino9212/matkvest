@@ -89,6 +89,36 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal((await apply(a,{id:'new_epoch',profileId:'student_a',expectedEpoch:2,expectedRevision:4,deltaCoins:1,deltaXp:0})).value.coins,820);
   assert.equal((await transition(b,resume)).value.replayed,true);
   pass('resume abort, freeze identity, epoch fence and replay');
+  const academic=(page,op,options)=>page.evaluate(({op,options})=>mk306SyntheticIdb.academic(db,op,options).then(value=>({value}),error=>({code:typeof error.code==='string'?error.code:error.name})),{op,options});
+  const draft={id:'draft1',profileId:'student_a',attemptId:'attempt_a',expectedEpoch:2,expectedRevision:5,action:'draft',draft:{schema:2,attemptId:'attempt_a',fields:[{key:'quizFracWhole',value:'-123'},{key:'quizFracNum',value:'007'}]}};
+  assert.equal((await academic(a,draft)).value.revision,6);
+  assert.deepEqual((await read(b,'student_a')).draft,draft.draft);
+  assert.equal((await read(b,'student_b')).draft,undefined);
+  assert.equal((await academic(b,{...draft,id:'wrongattempt',attemptId:'attempt_b',expectedRevision:6,draft:{...draft.draft,attemptId:'attempt_b'}})).code,'ACTIVE_ATTEMPT_CONFLICT');
+  assert.equal((await apply(b,{id:'draft_economy',profileId:'student_a',expectedEpoch:2,expectedRevision:6,deltaCoins:1,deltaXp:0})).value.revision,7);
+  assert.deepEqual((await read(a,'student_a')).draft,draft.draft);
+  pass('draft exact fields and isolation survive unrelated economic write');
+  const complete={id:'complete1',profileId:'student_a',attemptId:'attempt_a',expectedEpoch:2,expectedRevision:7,action:'complete',deltaCoins:2,deltaXp:4};
+  assert.equal((await academic(a,complete,{abortBeforeCommit:true})).code,'INJECTED_ABORT');
+  assert.deepEqual((await read(b,'student_a')).draft,draft.draft);
+  const completed=await Promise.all([academic(a,complete),academic(b,{...complete,id:'complete2'})]);
+  assert.equal(completed.filter(x=>x.value&&!x.value.replayed).length,1);
+  assert.equal(completed.filter(x=>x.code==='ATTEMPT_ALREADY_COMPLETED').length,1);
+  const completionWinner=completed[0].value?complete:{...complete,id:'complete2'};
+  assert.equal((await academic(b,completionWinner)).value.replayed,true);
+  assert.equal((await academic(b,{...draft,id:'late_draft',expectedRevision:8})).code,'ATTEMPT_ALREADY_COMPLETED');
+  const finalAcademic=await read(a,'student_a');assert.equal(finalAcademic.draft,undefined);assert.equal(finalAcademic.profile.coins,823);
+  pass('completion abort and retry, concurrent completion and stale draft rejection');
+  const draft2={...draft,id:'draft2',attemptId:'attempt_next',expectedRevision:8,draft:{...draft.draft,attemptId:'attempt_next'}};
+  assert.equal((await academic(a,draft2)).value.revision,9);
+  const freeze2={id:'freeze_academic',freezeId:'maintenance_academic',action:'freeze',expectedEpoch:2};
+  assert.equal((await transition(b,freeze2)).value.phase,'frozen');
+  assert.equal((await academic(a,{...draft2,id:'frozen_draft',expectedRevision:9})).code,'WRITER_FROZEN');
+  assert.equal((await transition(b,{id:'resume_academic',freezeId:freeze2.freezeId,action:'resume',expectedEpoch:3})).value.phase,'open');
+  assert.equal((await academic(a,{...draft2,id:'stale_epoch_draft',expectedRevision:9})).code,'EPOCH_CONFLICT');
+  await a.reload();await a.addScriptTag({content:source});await a.evaluate(async()=>{window.db=await mk306SyntheticIdb.open()});
+  assert.deepEqual((await read(a,'student_a')).draft,draft2.draft);
+  pass('academic writer shares freeze and epoch fence, draft survives reload');
   // Simulate upgrade from another tab: old handle must be closed, never silently reopen lower schema.
   await boot(b,address);
   const upgraded=await b.evaluate(()=>new Promise((resolve,reject)=>{
