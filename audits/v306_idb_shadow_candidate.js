@@ -134,5 +134,54 @@
      });
    });
  }
- window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply,gate,transition});
+ // Synthetic typed academic operations. The real v306 draft codec is not mounted here.
+ // Draft state, completed-attempt fence and operation receipt share one transaction.
+ function academic(db,input,{abortBeforeCommit=false}={}){
+   const op=copy(input);
+   if(!op||!validId(op.id)||!validId(op.profileId)||!validId(op.attemptId)||
+      !Number.isSafeInteger(op.expectedEpoch)||op.expectedEpoch<0||
+      !Number.isSafeInteger(op.expectedRevision)||op.expectedRevision<0||
+      !['draft','complete'].includes(op.action))return Promise.reject(fail('INVALID_ACADEMIC_OPERATION'));
+   if(op.action==='draft'&&(!op.draft||op.draft.schema!==2||op.draft.attemptId!==op.attemptId||
+      !Array.isArray(op.draft.fields)||op.draft.fields.some(f=>!f||!validId(f.key)||typeof f.value!=='string')||
+      new Set(op.draft.fields.map(f=>f.key)).size!==op.draft.fields.length))return Promise.reject(fail('INVALID_DRAFT'));
+   if(op.action==='complete'&&(!Number.isSafeInteger(op.deltaXp)||op.deltaXp<0||
+      !Number.isSafeInteger(op.deltaCoins)||op.deltaCoins<0))return Promise.reject(fail('INVALID_COMPLETION'));
+   const fingerprint=JSON.stringify([op.profileId,op.attemptId,op.action,op.expectedEpoch,op.expectedRevision,
+     op.action==='draft'?op.draft:[op.deltaXp,op.deltaCoins]]);
+   const key='academic:'+op.id, attemptKey='attempt:'+op.profileId+':'+op.attemptId;
+   return transact(db,['meta','profiles','receipts'],'readwrite',({get,put,done,abort})=>{
+     get('meta','authority',m=>{
+       checkGate(m);
+       get('receipts',key,old=>{
+         if(old){if(old.fingerprint!==fingerprint)throw fail('IDEMPOTENCY_CONFLICT');done({...old,replayed:true});return}
+         if(m.phase!=='open')throw fail('WRITER_FROZEN');
+         if(m.epoch!==op.expectedEpoch)throw fail('EPOCH_CONFLICT');
+         get('receipts',attemptKey,completed=>{
+           if(completed)throw fail('ATTEMPT_ALREADY_COMPLETED');
+           get('profiles',op.profileId,record=>{
+             if(!record)throw fail('UNKNOWN_PROFILE');
+             if(record.revision!==op.expectedRevision)throw fail('REVISION_CONFLICT');
+             if(!Number.isSafeInteger(record.revision+1))throw fail('REVISION_OVERFLOW');
+             if(record.draft&&record.draft.attemptId!==op.attemptId)throw fail('ACTIVE_ATTEMPT_CONFLICT');
+             const next=copy(record),revision=record.revision+1;
+             next.revision=revision;
+             if(op.action==='draft')next.draft=op.draft;
+             else{
+               if(!record.draft)throw fail('NO_ACTIVE_DRAFT');
+               next.profile.coins+=op.deltaCoins;next.profile.xp+=op.deltaXp;checkProfile(next.profile);
+               delete next.draft;
+               put('receipts',attemptKey,{profileId:op.profileId,attemptId:op.attemptId,revision,operationId:op.id});
+             }
+             const receipt={fingerprint,profileId:op.profileId,attemptId:op.attemptId,revision,action:op.action,coins:next.profile.coins,xp:next.profile.xp};
+             put('profiles',op.profileId,next);put('receipts',key,receipt);
+             if(abortBeforeCommit){abort(fail('INJECTED_ABORT'));return}
+             done({...receipt,replayed:false});
+           });
+         });
+       });
+     });
+   });
+ }
+ window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply,gate,transition,academic});
 })();
