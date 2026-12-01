@@ -66,6 +66,27 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.deepEqual(await checkpoint(a),snapshot);
   pass('historical same-origin localStorage drift blocks further typed commits');
  }finally{await ctx.close()}
+ // Separate context: a renderer fault after commit must not permit a second debit.
+ const presentation=await browser.newContext({serviceWorkers:'block'});
+ try{
+  const a=await boot(presentation,address);
+  await a.evaluate(()=>{state.coins=1000;state.xp=10000;save();return mk305FlushWrites()});
+  const seeded=await init(a,true),id=seeded.selected,before=await read(a,id);
+  const legacy=await source(a);
+  const result=await a.evaluate(()=>{
+   mk861ShowReveal=()=>{throw Error('synthetic renderer failure')};
+   return mk861OpenChestTransaction();
+  });
+  assert.equal(result.committed,true);assert.equal(result.presentationPending,true);assert(result.operationId);
+  const after=await read(a,id);assert.equal(after.revision,before.revision+1);
+  assert.equal(after.profile.coins,before.profile.coins-200);
+  assert.equal((await status(a)).blocked,true);
+  assert.equal((await status(a)).lastError,'COMMITTED_RENDER_FAILED');
+  assert.equal((await status(a)).lastCommitted.operationId,result.operationId);
+  assert.equal(await a.evaluate(()=>mk861OpenChestTransaction()),null);
+  assert.deepEqual(await read(a,id),after);assert.equal(await source(a),legacy);
+  pass('postcommit renderer failure retains receipt, returns committed result and blocks second debit');
+ }finally{await presentation.close()}
  const lesson=await browser.newContext({serviceWorkers:'block'});
  try{
   const a=await boot(lesson,address);

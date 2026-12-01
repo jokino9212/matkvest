@@ -9,7 +9,7 @@
     sessionStorage.getItem('mk306_runtime_fixture')!=='synthetic')return;
  const api=window.mk306SyntheticIdb,clone=x=>structuredClone(x);
  const fail=code=>Object.assign(new Error(code),{code});
- let db,commit,active=false,blocked=false,epoch=null,selected=null,tail=Promise.resolve(),lastError=null,legacyAttempts=0,source=null,sequence=0;
+ let db,commit,active=false,blocked=false,epoch=null,selected=null,tail=Promise.resolve(),lastError=null,legacyAttempts=0,source=null,sequence=0,lastCommitted=null;
  const cache=new Map(),names=new Map(),pending=new Map();
  const rawSource=()=>JSON.stringify(Object.keys(localStorage).sort().map(k=>[k,localStorage.getItem(k)]));
  const deny=()=>{legacyAttempts++;throw fail('LEGACY_WRITE_DISABLED_IN_SYNTHETIC_RUNTIME')};
@@ -68,13 +68,16 @@
      assertSource();
      const rec=cache.get(id);if(!rec)throw fail('UNKNOWN_PROFILE');
      const receipt=await commit({id:operationId,profileId:id,expectedEpoch:epoch,expectedRevision:rec.revision,type,payload:captured});
-     const latest=await api.read(db,id);cache.set(id,latest);
-     // A later writer might have already committed; render the latest durable profile.
-     if(selected===id&&type==='chest.open')project(id);
+     // IDB transaction complete is the sole commit boundary. A subsequent
+     // projection/renderer failure cannot turn this durable receipt into null.
+     lastCommitted=clone(receipt);
      if(type==='draft.capture'&&pending.get(id)?.sequence===n)pending.delete(id);
-     // No assertion of atomicity across stores. Stop further commands on drift.
-     if(rawSource()!==source)blocked=true;
-     lastError=null;
+     try{
+       const latest=await api.read(db,id);cache.set(id,latest);
+       if(selected===id&&type==='chest.open')project(id);
+       if(rawSource()!==source){blocked=true;lastError='HISTORICAL_SOURCE_CHANGED'}
+       else lastError=null;
+     }catch(e){blocked=true;lastError='COMMITTED_PROJECTION_FAILED';}
      return receipt;
    });
    tail=promise.then(()=>true,e=>{lastError=e.code||e.name||String(e);return false});
@@ -96,11 +99,16 @@
    try{
      const id=selected,{promise}=enqueue(id,'chest.open',{}),receipt=await promise;
      const r=receipt.result;
-     if(selected!==id||blocked){MK861_CHEST_TRANSACTION_LOCK=false;return null}
-     const result={...r,item:r.rewardId?catalogItem(r.type,r.rewardId):null};
-     MK861_PENDING_REVEAL=result;
-     stats();if(typeof mk861ShowReveal==='function')mk861ShowReveal(result);else MK861_CHEST_TRANSACTION_LOCK=false;
-     return result;
+     const result={...r,item:r.rewardId?catalogItem(r.type,r.rewardId):null,committed:true,operationId:receipt.operationId};
+     if(selected!==id||blocked){MK861_CHEST_TRANSACTION_LOCK=false;return {...result,presentationPending:true}}
+     try{
+       MK861_PENDING_REVEAL=result;
+       stats();if(typeof mk861ShowReveal==='function')mk861ShowReveal(result);else MK861_CHEST_TRANSACTION_LOCK=false;
+       return result;
+     }catch(e){
+       blocked=true;lastError='COMMITTED_RENDER_FAILED';MK861_CHEST_TRANSACTION_LOCK=false;
+       return {...result,presentationPending:true};
+     }
    }catch(e){lastError=e.code||e.name||String(e);MK861_CHEST_TRANSACTION_LOCK=false;return null}
  }
  async function select(i){
@@ -153,5 +161,5 @@
  window.mk306RuntimeCaptureDraft=captureDraft;
  window.mk306RuntimeReadDraft=readDraft;
  window.mk306Runtime=Object.freeze({start,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
-   status:()=>({active,blocked,lastError,legacyAttempts,selected,epoch,pending:[...pending.values()].map(clone)})});
+   status:()=>({active,blocked,lastError,legacyAttempts,selected,epoch,lastCommitted:clone(lastCommitted),pending:[...pending.values()].map(clone)})});
 })();
