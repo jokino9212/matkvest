@@ -454,6 +454,84 @@ withMatkvestBrowser(async(browser,url)=>{
   }finally{await ctx.close()}
  }
  pass('ordinary G5 remainder, brackets and simplification actual UI via common transaction lifecycle');
+ // Cross-grade representative actual UI: each ordinary catalog uses the same
+ // typed start/check/next/complete path, including real skip confirmation.
+ for(const [grade,topic] of [[1,'numbers_1_9'],[2,'numbers_100'],[3,'time'],[4,'numbers'],[6,'parallel_perpendicular'],[7,'linear_equation_one_variable'],[8,'linear_system_graphical']]){
+  const ctx=await browser.newContext({serviceWorkers:'block'});
+  try{
+   const a=await boot(ctx,address),seeded=await init(a,true),id=seeded.selected;
+   const initial=await read(a,id),legacy=await source(a),other=seeded.profiles.find(([pid])=>pid!==id)[0],untouched=await read(a,other);
+   await a.evaluate(grade=>openGrade(grade),grade);
+   const started=await a.evaluate(({grade,topic})=>{
+    const f={1:startG1QuizStage,2:startG2QuizStage,3:startG3QuizStage,4:startQuizStage,5:startG5QuizStage,6:startG6QuizStage,7:startG7QuizStage,8:startG8QuizStage}[grade];
+    return f(grade===4||grade===5?topic:'g'+grade+':'+topic,0);
+   },{grade,topic});
+   assert.equal(started?.committed,true,JSON.stringify({grade,topic,status:await status(a)}));
+   const total=(await read(a,id)).profile.activeAttempt.total,modes=new Set(),signatures=new Set();
+   let skipped=0;
+   for(let pos=0;pos<total;pos++){
+    const rec=await read(a,id),question=rec.draft.values.q,mode=question.answerMode??'choice';
+    assert.equal(rec.profile.activeAttempt.grade,grade);assert.equal(rec.profile.activeAttempt.topicId,topic);
+    assert.equal(rec.draft.key,grade===4?topic:'g'+grade+':'+topic);
+    assert(!signatures.has(question._signature));signatures.add(question._signature);modes.add(mode);
+    if(grade===6&&pos===0){
+     await a.locator('#quizSkip').click();await a.getByText('Да, пропустить задание',{exact:true}).click();
+     await a.locator('#quizNext').waitFor({timeout:8000});
+     const after=await read(a,id);
+     assert.equal(after.profile.xp,rec.profile.xp);assert.equal(after.profile.coins,rec.profile.coins);
+     assert.equal(after.profile.activeAttempt.items.at(-1).skipped,true);
+     assert.equal(after.profile.activeAttempt.done,pos+1);skipped++;
+    }else if(mode==='choice'){
+     const right=question.choices.findIndex(c=>String(c.key)===String(question.ans));
+     await a.locator('.answers > .answer').nth(right).click();
+    }else{
+     const values=await a.evaluate(()=>{
+      const rat=r=>r.d===1?String(r.n):r.n+'/'+r.d;
+      if(q.answerMode==='number')return {quizInput:rat(q.answerRat)};
+      if(q.answerMode==='time')return {quizInput:g3TimeText(q.answerMinutes)};
+      if(q.answerMode==='linear')return {quizInput:q.correctText};
+      if(q.answerMode==='multi')return {quizInput:q.answerList.join(' ')};
+      if(q.answerMode==='ratio')return {quizInput:q.answerRatio.join(':')};
+      if(q.answerMode==='coordinate')return {quizInputX:rat(q.answerPoint.x),quizInputY:rat(q.answerPoint.y)};
+      if(q.answerMode==='remainder')return {quizInputQ:String(q.answerQuotient),quizInputR:String(q.answerRemainder)};
+      if(q.answerMode==='fraction'){
+       const {n,d}=q.answerRat;
+       if(!stage18UsesFractionBoxes(q))return {quizInput:rat(q.answerRat)};
+       const f=q.stage18AnswerForm,den=q.stage18FixedDenominator||d;
+       if(f?.kind==='exact')return {quizFracNum:String(f.n),quizFracDen:String(f.d)};
+       if(q.stage18ConversionType==='improper'||f?.kind==='improper')return {quizFracNum:String(n*den/d),quizFracDen:String(den)};
+       if(f?.kind==='mixed'){const w=Math.trunc(n/d);return d===1?{quizFracWhole:String(w)}:{quizFracWhole:String(w),quizFracNum:String(Math.abs(n-w*d)),quizFracDen:String(d)}}
+       return {quizFracNum:String(n),quizFracDen:String(d)};
+      }
+      throw Error('Unsupported test mode '+q.answerMode);
+     });
+     for(const [key,value] of Object.entries(values)){
+      const field=a.locator('#'+key);
+      if(await field.getAttribute('readonly')!==null){assert.equal(await field.inputValue(),value);continue}
+      await field.fill(value);
+     }
+     await a.evaluate(()=>mk306Runtime.flush());
+     const ev=await a.evaluate(()=>quizInputEvaluation(q,quizInputRaw(q)));assert(ev.valid&&ev.ok,JSON.stringify({grade,topic,mode,ev}));
+     await a.locator('#quizCheck').click();
+    }
+    await a.locator('#quizNext').waitFor({timeout:8000});
+    const answered=await read(a,id);assert.equal(answered.profile.activeAttempt.done,pos+1);
+    const previousItem=answered.profile.activeAttempt.items.at(-1).itemId;
+    await a.locator('#quizNext').click();
+    if(pos+1<total)await a.waitForFunction(old=>blockSession?.currentItem?.itemId&&blockSession.currentItem.itemId!==old,previousItem);
+   }
+   await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='stage.complete');
+   await a.evaluate(()=>mk306Runtime.flush());
+   const completed=await read(a,id),receipt=(await status(a)).lastCommitted;
+   assert.equal(receipt.result.correct,total-skipped);assert.equal(receipt.result.skipped,skipped);
+   assert.equal(completed.profile.activeAttempt,null);assert.equal(completed.draft,undefined);
+   assert.equal(completed.profile.solved,(initial.profile.solved||0)+total-skipped);
+   assert.equal(completed.profile.attemptHistory.filter(r=>r.id===started.attemptId).length,1);
+   assert.deepEqual(await read(a,other),untouched);assert.equal(await source(a),legacy);
+   console.log('V306_STAGE2_GRADE_PASS',JSON.stringify({grade,topic,total,skipped,modes:[...modes]}));
+  }finally{await ctx.close()}
+ }
+ pass('ordinary quiz catalog entry points grades 1–8 and confirmed transactional skip');
  // Separate context: a renderer fault after commit must not permit a second debit.
  const presentation=await browser.newContext({serviceWorkers:'block'});
  try{

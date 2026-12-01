@@ -57,13 +57,22 @@
    profiles=next;currentProfile=names.get(id);state={...EMPTY_STATE,...clone(rec.profile)};
    mk305LocalProfiles=clone(next);selected=id;
  }
- // Ordinary G5 quiz lifecycle: expand by existing topic families, retaining
- // a closed admission list until their actual UI and reward path is exercised.
- // Synchronous generators/evaluators run inside a temporary transaction context.
- const LEARNING_TOPICS=new Set(['frac_to_mixed','mixed_to_frac','division_remainder','expand_brackets','simplify_expressions']);
- const learningKey=id=>'g5:'+id;
- const knownLearning=b=>!!b&&LEARNING_TOPICS.has(b.topicId)&&b.key===learningKey(b.topicId);
- const ownedLearning=record=>record?.learningMode==='g5-fraction-v1';
+ // Ordinary school quiz admission comes from the actual published catalog.
+ // Written/column/table, mix, quick and review kinds have separate lifecycles
+ // and are not admitted by this ordinary reducer.
+ const ordinaryCatalogs={1:()=>g1AllTopics(),2:()=>g2AllTopics(),3:()=>g3AllTopics(),4:()=>TOPICS,5:()=>g5AllTopics(),6:()=>g6AllTopics(),7:()=>g7AllTopics(),8:()=>g8AllTopics()};
+ function topicSpec(grade,id){
+   if(!Number.isInteger(grade)||!Object.hasOwn(ordinaryCatalogs,grade)||typeof id!=='string'||!id)return null;
+   if(/^g[1-8]:/.test(id)&&!id.startsWith('g'+grade+':'))return null;
+   const raw=rawCourseId(id),key=grade===4?raw:'g'+grade+':'+raw,kind=grade===4?'quiz':'g'+grade+'quiz';
+   const rows=ordinaryCatalogs[grade]().filter(t=>rawCourseId(t.id)===raw);
+   if(rows.length!==1)return null;
+   const t=rows[0];
+   if(t.implemented===false||t.status==='pending'||t.rendererType&&t.rendererType!=='quiz'||grade===3&&g3WrittenMode(raw)||grade===4&&['column','table'].includes(raw))return null;
+   return {grade,topicId:raw,key,kind};
+ }
+ const knownLearning=b=>{const t=b&&topicSpec(b.grade,b.topicId);return !!t&&t.key===b.key&&t.kind===b.kind};
+ const ownedLearning=record=>['g5-fraction-v1','ordinary-quiz-v1'].includes(record?.learningMode);
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  function inLearningContext(p,b,fn){
    const oldState=state,oldBlock=blockSession,oldQid=qid;
@@ -71,7 +80,7 @@
    try{return fn()}finally{state=oldState;blockSession=oldBlock;qid=oldQid}
  }
  function syncLearningAttempt(p,b){
-   p.activeAttempt={id:b.attemptId,key:b.key,kind:b.kind,stageIndex:b.stageIndex,grade:5,topicId:b.topicId,startedAt:b.startedAt,total:b.total,done:b.done,correct:b.correct,title:attemptTitle(b.key),stageName:STAGES[b.stageIndex].name,status:b.finished?'finishing':'active',errorXpEarned:0,errorCoinsEarned:0,practiceXpEarned:0,practiceCoinsEarned:0,practiceMode:null,controlXpEarned:0,controlCoinsEarned:0,controlBonusXp:0,controlGradeChoice:null,items:clone(b.items),currentItem:clone(b.currentItem)};
+   p.activeAttempt={id:b.attemptId,key:b.key,kind:b.kind,stageIndex:b.stageIndex,grade:b.grade,topicId:b.topicId,startedAt:b.startedAt,total:b.total,done:b.done,correct:b.correct,title:attemptTitle(b.key),stageName:STAGES[b.stageIndex].name,status:b.finished?'finishing':'active',errorXpEarned:0,errorCoinsEarned:0,practiceXpEarned:0,practiceCoinsEarned:0,practiceMode:null,controlXpEarned:0,controlCoinsEarned:0,controlBonusXp:0,controlGradeChoice:null,items:clone(b.items),currentItem:clone(b.currentItem)};
  }
  function makeLearningQuestion(p,b){
    const before=new Set(b.usedSignatures);
@@ -83,16 +92,16 @@
    }
    if(omissions.length)console.log('V306_QUESTION_WIRE_OPTIONALS',JSON.stringify({mode,paths:omissions}));
    const signature=question.sig||question._signature;
-   b.currentItem={itemId:newAttemptItemId(),index:b.items.length+1,startedAt:Date.now(),checks:[],finalCorrect:false,firstTry:false,skipped:false,kind:'quiz',label:quizTitleForId(b.key),prompt:quizAttemptPrompt(question),correctAnswer:correctChoicePlain(question),correctAnswerHtml:question.correctHtml||null,answerMode:mode,explanation:question.ex||'',grade:5,topicId:b.topicId,sourceTopicId:question.sourceTopicId||b.topicId,questionSignature:signature,questionSubtype:g3QuestionSubtype(question)||null,rewardState:mk855NewRewardState(signature)};
+   b.currentItem={itemId:newAttemptItemId(),index:b.items.length+1,startedAt:Date.now(),checks:[],finalCorrect:false,firstTry:false,skipped:false,kind:'quiz',label:quizTitleForId(b.key),prompt:quizAttemptPrompt(question),correctAnswer:correctChoicePlain(question),correctAnswerHtml:question.correctHtml||null,answerMode:mode,explanation:question.ex||'',grade:b.grade,topicId:b.topicId,sourceTopicId:question.sourceTopicId||b.topicId,questionSignature:signature,questionSubtype:g3QuestionSubtype(question)||null,rewardState:mk855NewRewardState(signature)};
    b.lastAnswerReward={xp:0,coins:0,bonus:''};
    return clone(question);
  }
- function fieldsFor(question,raw={},ok=false,bad=false){
+ function fieldsFor(question,grade,raw={},ok=false,bad=false){
    const mode=question.answerMode??'choice',field=(key,value)=>({key,value,good:ok,ok:false,bad});
    if(mode==='choice')return [];
    if(mode==='coordinate')return [field('quizInputX',raw.x||''),field('quizInputY',raw.y||'')];
    if(mode==='remainder')return [field('quizInputQ',raw.q||''),field('quizInputR',raw.r||'')];
-   if(mode!=='fraction')return [field('quizInput',typeof raw==='string'?raw:'')];
+   if(mode!=='fraction'||![5,6].includes(grade))return [field('quizInput',typeof raw==='string'?raw:'')];
    const den=question.stage18FixedDenominator;
    return [['quizFracWhole',raw.whole||''],['quizFracNum',raw.numerator||''],['quizFracDen',raw.denominator||String(den||'')]].map(([key,value])=>field(key,value));
  }
@@ -105,7 +114,7 @@
      return {valid:true,ok,studentText,studentHtml:esc(studentText),correctText,correctHtml:question.correctHtml||esc(correctText),detail:'Выбрано: '+studentText+'; правильный ответ: '+correctText};
    }
    const bounded=v=>typeof v==='string'&&v.length<=100;
-   if(mode==='fraction'){
+   if(mode==='fraction'&&stage18UsesFractionBoxes(question)){
      if(!raw||Object.keys(raw).sort().join(',')!=='denominator,numerator,stage18Fraction,whole'||raw.stage18Fraction!==true||!['whole','numerator','denominator'].every(k=>bounded(raw[k]))||question.stage18FixedDenominator&&raw.denominator!==String(question.stage18FixedDenominator))throw fail('INVALID_ANSWER');
    }else if(mode==='coordinate'||mode==='remainder'){
      const keys=mode==='coordinate'?['x','y']:['q','r'];
@@ -114,26 +123,38 @@
    return quizInputEvaluation(question,raw);
  }
  function buildLearningDraft(p,b,question){
-   return {schema:2,profileId:p.profileId,mode:'block',attemptId:b.attemptId,key:b.key,stage:b.stageIndex,updatedAt:Date.now(),title:attemptTitle(b.key),view:{fields:fieldsFor(question),wrongChoices:[],message:''},values:{block:b,qid:b.key,q:question,answered:false,quizPenalty:false,mode:'add',task:null,columnSolved:false,columnPenalty:false,ta:0,tb:0,tableSolved:false,tablePenalty:false,errorWorkGradeFilter:'all',errorWorkStatusFilter:'active',errorWorkTopicFilter:null,weakGradeFilter:'all',weakStatusFilter:'all',controlSetupGrade:4,controlSetupCount:10}};
+   return {schema:2,profileId:p.profileId,mode:'block',attemptId:b.attemptId,key:b.key,stage:b.stageIndex,updatedAt:Date.now(),title:attemptTitle(b.key),view:{fields:fieldsFor(question,b.grade),wrongChoices:[],message:''},values:{block:b,qid:b.key,q:question,answered:false,quizPenalty:false,mode:'add',task:null,columnSolved:false,columnPenalty:false,ta:0,tb:0,tableSolved:false,tablePenalty:false,errorWorkGradeFilter:'all',errorWorkStatusFilter:'active',errorWorkTopicFilter:null,weakGradeFilter:'all',weakStatusFilter:'all',controlSetupGrade:4,controlSetupCount:10}};
  }
  function reduceLearning(record,op){
    const p=record.profile,pl=op.payload;
    if(op.type==='learning.start'){
-     if(Object.keys(pl).sort().join(',')!=='attemptId,stageIndex,topic'||!LEARNING_TOPICS.has(pl.topic)||!Number.isInteger(pl.stageIndex)||pl.stageIndex<0||pl.stageIndex>2||p.activeAttempt||record.draft||record.learningMode)throw fail('LEARNING_START_NOT_ALLOWED');
-     const key=learningKey(pl.topic);
-     if(pl.stageIndex>0&&!progressStagePassed(p.courseProgress?.[courseKey(key)],pl.stageIndex-1))throw fail('STAGE_LOCKED');
-     const stage=STAGES[pl.stageIndex],b={key,stageIndex:pl.stageIndex,kind:'g5quiz',customStage:null,done:0,correct:0,total:stage.count,finished:false,usedSignatures:[],items:[],currentItem:null,startedAt:Date.now(),attemptId:pl.attemptId,reportId:null,grade:5,topicId:pl.topic};
+     const spec=topicSpec(pl.grade,pl.topic);
+     if(Object.keys(pl).sort().join(',')!=='attemptId,grade,stageIndex,topic'||!spec||pl.topic!==spec.topicId||!Number.isInteger(pl.stageIndex)||pl.stageIndex<0||pl.stageIndex>2||p.activeAttempt||record.draft||record.learningMode)throw fail('LEARNING_START_NOT_ALLOWED');
+     if(pl.stageIndex>0&&!progressStagePassed(p.courseProgress?.[courseKey(spec.key)],pl.stageIndex-1))throw fail('STAGE_LOCKED');
+     const stage=STAGES[pl.stageIndex],b={...spec,stageIndex:pl.stageIndex,customStage:null,done:0,correct:0,total:stage.count,finished:false,usedSignatures:[],items:[],currentItem:null,startedAt:Date.now(),attemptId:pl.attemptId,reportId:null};
      const question=makeLearningQuestion(p,b);syncLearningAttempt(p,b);
-     record.learningMode='g5-fraction-v1';record.draft=buildLearningDraft(p,b,question);
+     record.learningMode='ordinary-quiz-v1';record.draft=buildLearningDraft(p,b,question);
      ensureProfileIdentity(p,{touch:true});return {record,result:{attemptId:b.attemptId,itemId:b.currentItem.itemId}};
    }
    const d=record.draft,b=d?.values?.block,question=d?.values?.q,a=p.activeAttempt;
-   if(!ownedLearning(record)||!b||!question||!knownLearning(b)||a?.key!==b.key||a?.topicId!==b.topicId||a?.id!==pl.attemptId||d.attemptId!==pl.attemptId||b.attemptId!==pl.attemptId||a.done!==b.done||a.correct!==b.correct||!same(a.items,b.items)||!same(a.currentItem,b.currentItem))throw fail('LEARNING_IDENTITY_CONFLICT');
+   if(!ownedLearning(record)||!b||!question||!knownLearning(b)||a?.key!==b.key||a?.kind!==b.kind||a?.grade!==b.grade||a?.topicId!==b.topicId||a?.id!==pl.attemptId||d.attemptId!==pl.attemptId||b.attemptId!==pl.attemptId||a.done!==b.done||a.correct!==b.correct||!same(a.items,b.items)||!same(a.currentItem,b.currentItem))throw fail('LEARNING_IDENTITY_CONFLICT');
    if(op.type==='learning.next'){
      if(Object.keys(pl).sort().join(',')!=='attemptId,itemId'||!d.values.answered||b.currentItem||b.finished||b.done>=b.total||b.items.at(-1)?.itemId!==pl.itemId)throw fail('NEXT_NOT_ALLOWED');
      const next=makeLearningQuestion(p,b);syncLearningAttempt(p,b);
      record.draft=buildLearningDraft(p,b,next);ensureProfileIdentity(p,{touch:true});
      return {record,result:{attemptId:b.attemptId,itemId:b.currentItem.itemId}};
+   }
+   if(op.type==='learning.skip'){
+     if(Object.keys(pl).sort().join(',')!=='attemptId,itemId'||!b.currentItem||b.finished||d.values.answered||b.currentItem.itemId!==pl.itemId)throw fail('SKIP_NOT_ALLOWED');
+     const item=b.currentItem,correctAnswer=correctChoicePlain(question);
+     const correctAnswerHtml=question.correctHtml||question.choices?.find(c=>String(c.key)===String(question.ans))?.label||esc(correctAnswer);
+     Object.assign(item,{finalCorrect:false,firstTry:false,skipped:true,endedAt:Date.now(),studentAnswer:'—',correctAnswer,correctAnswerHtml,explanation:question.ex||''});
+     item.durationMs=Math.max(0,item.endedAt-item.startedAt);
+     b.items.push(item);b.currentItem=null;b.done++;b.finished=b.done===b.total;
+     b.lastAnswerReward={xp:0,coins:0,bonus:''};d.values.answered=true;d.view.message='';d.updatedAt=Date.now();
+     recordQuestEvent({type:'answer',item:clone(item),recordKind:b.kind,key:b.key,at:item.endedAt},p);
+     syncLearningAttempt(p,b);ensureProfileIdentity(p,{touch:true});
+     return {record,result:{attemptId:b.attemptId,itemId:pl.itemId,skipped:true,xp:0,coins:0,done:b.done}};
    }
    if(op.type!=='learning.check'||Object.keys(pl).sort().join(',')!=='attemptId,itemId,raw'||!b.currentItem||b.finished||d.values.answered||b.currentItem.itemId!==pl.itemId)throw fail('ANSWER_NOT_ALLOWED');
    const raw=pl.raw;
@@ -152,7 +173,7 @@
      rs.penaltyApplied+=actual;p.xp-=actual;p.streak=0;p.mistakes=Number(p.mistakes||0)+1;xp=actual===0?0:-actual;
      d.values.quizPenalty=true;
      if(mode==='choice'&&!wrongChoices.includes(raw))wrongChoices.push(raw);
-     d.view={fields:fieldsFor(question,raw,false,true),wrongChoices,message:'Пока неверно. Попробуй ещё раз.'};
+     d.view={fields:fieldsFor(question,b.grade,raw,false,true),wrongChoices,message:'Пока неверно. Попробуй ещё раз.'};
    }else{
      rs.rewardGranted=true;const firstTry=rs.wrongAttempts===0,cfg=MK859_REWARD_CONFIG.normal,beforeLevel=levelFor(p.xp);
      p.solved=Number(p.solved||0)+1;
@@ -163,7 +184,7 @@
      item.durationMs=Math.max(0,item.endedAt-item.startedAt);
      b.items.push(item);b.currentItem=null;b.done++;if(firstTry)b.correct++;b.finished=b.done===b.total;
      b.lastAnswerReward={xp,coins,bonus,wrongAttempts:rs.wrongAttempts};
-     d.values.answered=true;d.view={fields:fieldsFor(question,raw,true,false),wrongChoices,message:''};
+     d.values.answered=true;d.view={fields:fieldsFor(question,b.grade,raw,true,false),wrongChoices,message:''};
      recordQuestEvent({type:'answer',item:clone(item),recordKind:b.kind,key:b.key,at:item.endedAt},p);
    }
    d.updatedAt=Date.now();syncLearningAttempt(p,b);ensureProfileIdentity(p,{touch:true});
@@ -189,7 +210,7 @@
    }
    if(op.type==='stage.complete'){
      const a=p.activeAttempt,attemptId=op.payload.attemptId;
-     if(Object.keys(op.payload).join(',')!=='attemptId'||!a||a.id!==attemptId||a.kind!=='g5quiz'||a.grade!==5||
+     if(Object.keys(op.payload).join(',')!=='attemptId'||!a||a.id!==attemptId||!knownLearning(a)||
        !['active','finishing'].includes(a.status)||!Number.isInteger(a.stageIndex)||a.stageIndex<0||a.stageIndex>2||
        !Number.isInteger(a.total)||a.total<=0||a.done!==a.total||!Array.isArray(a.items)||a.items.length!==a.total||a.currentItem)
        throw fail('STAGE_NOT_READY');
@@ -213,7 +234,7 @@
      const ratio=correct/a.total,stars=ratio>=1?3:ratio>=.8?2:ratio>=.6?1:0;
      const {currentItem,...rest}=a,finished={...rest,endedAt:Date.now(),passed,stars,status:'finished'};
      p.attemptHistory=[finished,...(p.attemptHistory||[])].slice(0,50);p.activeAttempt=null;
-     recordQuestEvent({type:'blockFinished',kind:a.kind,key:a.key,grade:a.grade,stageIndex:a.stageIndex,passed,stars,total:a.total,ordinaryStage:true,at:finished.endedAt},p);
+     recordQuestEvent({type:'blockFinished',kind:a.kind,key:a.key,grade:a.grade,stageIndex:a.stageIndex,passed,stars,total:a.total,ordinaryStage:a.kind!=='g1quiz',at:finished.endedAt},p);
      delete record.draft;delete record.learningMode;ensureProfileIdentity(p,{touch:true});
      return {record,result:{attemptId,passed,stars,correct,total:a.total,bonusXP,bonusCoins,stageName:stage.name,firstTry:correct,corrected,skipped:a.items.filter(x=>x.skipped).length,wrong:a.items.filter(x=>!x.finalCorrect&&!x.skipped).length}};
    }
@@ -368,7 +389,7 @@
      if(gate.phase!=='open'||gate.epoch!==epoch)throw fail('WRITER_FROZEN');
      const rec=await api.read(db,owner),d=rec.draft,b=d?.values?.block,a=rec.profile.activeAttempt;
      if(rec.archivedAt!==undefined||!ownedLearning(rec)||!d||d.profileId!==owner||!b||!a||d.attemptId!==expectedAttemptId||a.id!==expectedAttemptId||
-       b.attemptId!==expectedAttemptId||!knownLearning(b)||a?.key!==b.key||a?.topicId!==b.topicId||a.done!==b.done||a.correct!==b.correct||!same(a.items,b.items)||!same(a.currentItem,b.currentItem))throw fail('LEARNING_IDENTITY_CONFLICT');
+       b.attemptId!==expectedAttemptId||!knownLearning(b)||a?.key!==b.key||a?.kind!==b.kind||a?.grade!==b.grade||a?.topicId!==b.topicId||a.done!==b.done||a.correct!==b.correct||!same(a.items,b.items)||!same(a.currentItem,b.currentItem))throw fail('LEARNING_IDENTITY_CONFLICT');
      if(selected!==owner||pending.size)throw fail('SELECTION_CHANGED');
      assertSource();cache.set(owner,rec);project(owner);
      if(!mk872DraftUsable(d))throw fail('INVALID_LEGACY_DRAFT');
@@ -391,9 +412,10 @@
    }catch(e){lastError=e.code||e.name||String(e);const fb=document.getElementById('qfb');if(fb&&lastError!=='DUPLICATE_ANSWER')fb.textContent='Не сохранено: '+lastError;return null}
    finally{learningBusy=false;if(host)host.inert=false}
  }
- function startLearning(topic,stageIndex){
-   if(!LEARNING_TOPICS.has(topic)||trainingPlanRunContext||mk872HasActiveLearning())return null;
-   return learningCommand('learning.start',{topic,stageIndex,attemptId:newAttemptId()},true);
+ function startLearning(grade,topic,stageIndex){
+   const spec=topicSpec(grade,topic);
+   if(!spec||trainingPlanRunContext||mk872HasActiveLearning())return null;
+   return learningCommand('learning.start',{grade,topic:spec.topicId,stageIndex,attemptId:newAttemptId()},true);
  }
  function checkLearningInput(){
    if(!ownedLearning(cache.get(selected))||!blockSession?.currentItem||answered||learningBusy)return null;
@@ -409,13 +431,21 @@
    if(!ownedLearning(cache.get(selected))||!blockSession?.currentItem||answered||learningBusy||(q.answerMode??'choice')!=='choice')return null;
    return learningCommand('learning.check',{attemptId:blockSession.attemptId,itemId:blockSession.currentItem.itemId,raw:index});
  }
+ function skipLearning(){
+   if(!ownedLearning(cache.get(selected))||!blockSession?.currentItem||answered||learningBusy)return null;
+   return learningCommand('learning.skip',{attemptId:blockSession.attemptId,itemId:blockSession.currentItem.itemId});
+ }
+ function requestLearningSkip(){
+   if(!ownedLearning(cache.get(selected)))return deny();
+   return mk872RequestExerciseSkip(document.getElementById('qstage'),skipLearning);
+ }
  function advanceLearning(){
    if(!ownedLearning(cache.get(selected))||!blockSession||!answered||learningBusy)return null;
    if(blockSession.finished)return completeLearningStage();
    return learningCommand('learning.next',{attemptId:blockSession.attemptId,itemId:blockSession.items.at(-1).itemId});
  }
  async function completeLearningStage(){
-   if(!active||learningBusy||!blockSession||blockSession.kind!=='g5quiz'||blockSession.customStage)return null;
+   if(!active||learningBusy||!blockSession||!knownLearning(blockSession)||blockSession.customStage)return null;
    const owner=selected,attemptId=blockSession.attemptId;
    try{
      if(blockSession.done!==blockSession.total)throw fail('STAGE_NOT_READY');
@@ -425,8 +455,9 @@
      try{
        blockSession.reportId=attemptId;blockSession.finished=true;
        stats();renderTopics();
-       // Starting another attempt remains disabled until its writer is integrated.
-       showVueResult('mountStageResult',{title:result.stageName+' завершена',stars:result.stars,correct:result.correct,total:result.total,firstTry:result.firstTry,corrected:result.corrected,wrong:result.wrong,skipped:result.skipped,message:result.passed?'Этап пройден.':'Этап завершён.',bonusXP:result.bonusXP,bonusCoins:result.bonusCoins},attemptId,{repeat:null,next:null});
+       const spec=topicSpec(blockSession.grade,blockSession.topicId),level=blockSession.stageIndex;
+       const start=index=>startLearning(spec.grade,spec.topicId,index);
+       showVueResult('mountStageResult',{title:result.stageName+' завершена',stars:result.stars,correct:result.correct,total:result.total,firstTry:result.firstTry,corrected:result.corrected,wrong:result.wrong,skipped:result.skipped,message:result.passed?'Этап пройден.':'Этап завершён.',bonusXP:result.bonusXP,bonusCoins:result.bonusCoins},attemptId,{repeat:()=>start(level),next:result.passed&&level<2?()=>start(level+1):null});
        return result;
      }catch(e){blocked=true;lastError='COMMITTED_RENDER_FAILED';return {...result,presentationPending:true}}
    }catch(e){lastError=e.code||e.name||String(e);return null}
@@ -598,8 +629,16 @@
    finishBlock=completeLearningStage;
    const previousRestoreDraft=mk872RestoreDraft;
    mk872RestoreDraft=function(d){if(ownedLearning(cache.get(selected)))return resumeOwnedLearning(d?.attemptId);return previousRestoreDraft(d)};
-   startG5QuizStage=startLearning;checkQuizInput=checkLearningInput;pick=chooseLearning;
-   nextQ=advanceLearning;quizAdvanceResolved=advanceLearning;requestQuizSkip=deny;
+   startG1QuizStage=(id,level)=>startLearning(1,id,level);
+   startG2QuizStage=(id,level)=>startLearning(2,id,level);
+   startG3QuizStage=(id,level)=>startLearning(3,id,level);
+   startQuizStage=(id,level)=>startLearning(4,id,level);
+   startG5QuizStage=(id,level)=>startLearning(5,id,level);
+   startG6QuizStage=(id,level)=>startLearning(6,id,level);
+   startG7QuizStage=(id,level)=>startLearning(7,id,level);
+   startG8QuizStage=(id,level)=>startLearning(8,id,level);
+   checkQuizInput=checkLearningInput;pick=chooseLearning;
+   nextQ=advanceLearning;quizAdvanceResolved=advanceLearning;requestQuizSkip=requestLearningSkip;
    buyShopItem=(type,id)=>shopCommand('shop.buy',type,id);
    equipShopItem=(type,id,options)=>shopCommand('shop.equip',type,id,options);
    mk865SellItem=(type,id,rate)=>Number(rate)===0.5?shopCommand('shop.sellChest',type,id):null;
