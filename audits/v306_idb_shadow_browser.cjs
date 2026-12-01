@@ -26,7 +26,7 @@ withMatkvestBrowser(async(browser,url)=>{
   const seeds=await Promise.all([seed(a),seed(b)]);
   assert.equal(seeds.filter(x=>x.value?.initialized).length,1);assert.equal(seeds.filter(x=>x.code==='ALREADY_INITIALIZED').length,1);
   pass('concurrent seed single initialization');
-  const op={id:'op_a',profileId:'student_a',expectedRevision:0,deltaCoins:-200,deltaXp:40};
+  const op={id:'op_a',profileId:'student_a',expectedEpoch:0,expectedRevision:0,deltaCoins:-200,deltaXp:40};
   const competing={...op,id:'op_b'};
   const outcomes=await Promise.all([apply(a,op),apply(b,competing)]);
   assert.equal(outcomes.filter(x=>x.value&&!x.value.replayed).length,1);assert.equal(outcomes.filter(x=>x.code==='REVISION_CONFLICT').length,1);
@@ -38,15 +38,15 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal((await apply(b,{...winner,deltaCoins:-201})).code,'IDEMPOTENCY_CONFLICT');
   assert.equal((await apply(b,{...winner,profileId:'student_b'})).code,'IDEMPOTENCY_CONFLICT');
   pass('duplicate receipt replay and changed-payload rejection');
-  const abortOp={id:'abort_a',profileId:'student_a',expectedRevision:1,deltaCoins:17,deltaXp:3};
+  const abortOp={id:'abort_a',profileId:'student_a',expectedEpoch:0,expectedRevision:1,deltaCoins:17,deltaXp:3};
   assert.equal((await apply(a,abortOp,{abortBeforeCommit:true})).code,'INJECTED_ABORT');
   assert.equal((await read(b,'student_a')).revision,1);
   const recovered=await apply(b,abortOp);
   assert.equal(recovered.value.revision,2);assert.equal(recovered.value.replayed,false);
   assert.equal((await read(a,'student_a')).profile.coins,817);
   pass('abort rolls back profile and receipt together');
-  assert.equal((await apply(a,{id:'negative',profileId:'student_a',expectedRevision:2,deltaCoins:-10000,deltaXp:0})).code,'INVALID_PROFILE');
-  assert.equal((await apply(a,{id:'unknown',profileId:'student_missing',expectedRevision:0,deltaCoins:0,deltaXp:0})).code,'UNKNOWN_PROFILE');
+  assert.equal((await apply(a,{id:'negative',profileId:'student_a',expectedEpoch:0,expectedRevision:2,deltaCoins:-10000,deltaXp:0})).code,'INVALID_PROFILE');
+  assert.equal((await apply(a,{id:'unknown',profileId:'student_missing',expectedEpoch:0,expectedRevision:0,deltaCoins:0,deltaXp:0})).code,'UNKNOWN_PROFILE');
   assert.deepEqual((await read(a,'student_b')).profile,data.profiles[1]);
   assert.deepEqual((await read(a,'student_a')).profile.history,['retain']);
   assert.deepEqual((await read(a,'student_a')).profile.inventory,['pet_a']);
@@ -56,17 +56,39 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal((await read(a,'student_a')).revision,2);assert.equal((await apply(a,abortOp)).value.replayed,true);
   pass('reopen and reload durable receipt');
   await context.setOffline(true);
-  assert.equal((await apply(a,{id:'offline',profileId:'student_a',expectedRevision:2,deltaCoins:1,deltaXp:0})).value.coins,818);
+  assert.equal((await apply(a,{id:'offline',profileId:'student_a',expectedEpoch:0,expectedRevision:2,deltaCoins:1,deltaXp:0})).value.coins,818);
   await context.setOffline(false);
   pass('offline commit');
   const native=await a.evaluate(async()=>{
     let exhausted=false;
     for(let i=0;i<10000;i++){try{localStorage.setItem('__quota_synthetic_'+i,'x'.repeat(65536))}catch(e){if(e.name!=='QuotaExceededError')throw e;exhausted=true;break}}
-    const result=await mk306SyntheticIdb.apply(db,{id:'quota_independent',profileId:'student_a',expectedRevision:3,deltaCoins:1,deltaXp:0});
+    const result=await mk306SyntheticIdb.apply(db,{id:'quota_independent',profileId:'student_a',expectedEpoch:0,expectedRevision:3,deltaCoins:1,deltaXp:0});
     return {exhausted,coins:result.coins};
   });
   assert.deepEqual(native,{exhausted:true,coins:819});
   pass('native localStorage full while IDB transaction succeeds');
+  // Freeze and resume are serialized with every cooperating economic writer.
+  const transition=(page,op,options)=>page.evaluate(({op,options})=>mk306SyntheticIdb.transition(db,op,options).then(value=>({value}),error=>({code:typeof error.code==='string'?error.code:error.name})),{op,options});
+  await boot(b,address);
+  const freeze={id:'freeze1',freezeId:'maintenance1',action:'freeze',expectedEpoch:0};
+  const competingFreeze={...freeze,id:'freeze2',freezeId:'maintenance2'};
+  const freezes=await Promise.all([transition(a,freeze),transition(b,competingFreeze)]);
+  assert.equal(freezes.filter(x=>x.value?.phase==='frozen').length,1);
+  assert.equal(freezes.filter(x=>x.code==='EPOCH_CONFLICT').length,1);
+  const chosen=freezes[0].value?freeze:competingFreeze;
+  assert.equal((await transition(b,chosen)).value.replayed,true);
+  assert.equal((await apply(a,{id:'frozen',profileId:'student_a',expectedEpoch:0,expectedRevision:4,deltaCoins:1,deltaXp:0})).code,'WRITER_FROZEN');
+  assert.equal((await apply(b,abortOp)).value.replayed,true);
+  pass('durable freeze rejects new cooperating writes, receipt replay survives');
+  const resume={id:'resume1',freezeId:chosen.freezeId,action:'resume',expectedEpoch:1};
+  assert.equal((await transition(b,{...resume,freezeId:'wrong'})).code,'FREEZE_MISMATCH');
+  assert.equal((await transition(b,resume,{abortBeforeCommit:true})).code,'INJECTED_ABORT');
+  assert.deepEqual(await a.evaluate(()=>mk306SyntheticIdb.gate(db)),{epoch:1,phase:'frozen',freezeId:chosen.freezeId});
+  assert.equal((await transition(b,resume)).value.phase,'open');
+  assert.equal((await apply(a,{id:'old_epoch',profileId:'student_a',expectedEpoch:0,expectedRevision:4,deltaCoins:1,deltaXp:0})).code,'EPOCH_CONFLICT');
+  assert.equal((await apply(a,{id:'new_epoch',profileId:'student_a',expectedEpoch:2,expectedRevision:4,deltaCoins:1,deltaXp:0})).value.coins,820);
+  assert.equal((await transition(b,resume)).value.replayed,true);
+  pass('resume abort, freeze identity, epoch fence and replay');
   // Simulate upgrade from another tab: old handle must be closed, never silently reopen lower schema.
   await boot(b,address);
   const upgraded=await b.evaluate(()=>new Promise((resolve,reject)=>{
@@ -75,7 +97,7 @@ withMatkvestBrowser(async(browser,url)=>{
     req.onerror=()=>reject(req.error);req.onsuccess=()=>{req.result.close();resolve(true)};
   }));
   assert.equal(upgraded,true);
-  assert.equal((await apply(a,{id:'closed',profileId:'student_a',expectedRevision:4,deltaCoins:1,deltaXp:0})).code,'InvalidStateError');
+  assert.equal((await apply(a,{id:'closed',profileId:'student_a',expectedEpoch:0,expectedRevision:4,deltaCoins:1,deltaXp:0})).code,'InvalidStateError');
   assert.equal(await a.evaluate(()=>mk306SyntheticIdb.open().then(()=>false,e=>e.name==='VersionError')),true);
   pass('versionchange closes old handles and downgrade fails closed');
  }finally{await context.close()}

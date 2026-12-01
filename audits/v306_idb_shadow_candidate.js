@@ -56,7 +56,7 @@
      get('meta','authority',existing=>{
        if(existing)throw fail('ALREADY_INITIALIZED');
        for(const p of data.profiles)put('profiles',p.profileId,{revision:0,profile:p});
-       put('meta','authority',{schema:V,sourceRevision:data.sourceRevision,mode:'synthetic-shadow'});
+       put('meta','authority',{schema:V,sourceRevision:data.sourceRevision,mode:'synthetic-shadow',epoch:0,phase:'open',freezeId:null});
        done({initialized:true,count:data.profiles.length});
      });
    });
@@ -70,18 +70,53 @@
      });
    });
  }
+ // Gate and economic writers share the same IDB transaction scope.
+ function checkGate(m){
+   if(m?.schema!==V||m.mode!=='synthetic-shadow')throw fail('NOT_INITIALIZED');
+   if(!Number.isSafeInteger(m.epoch)||m.epoch<0||!['open','frozen'].includes(m.phase)||
+      (m.phase==='open'?m.freezeId!==null:!validId(m.freezeId)))throw fail('INVALID_GATE');
+ }
+ function gate(db){
+   return transact(db,['meta'],'readonly',({get,done})=>get('meta','authority',m=>{checkGate(m);done({epoch:m.epoch,phase:m.phase,freezeId:m.freezeId})}));
+ }
+ function transition(db,input,{abortBeforeCommit=false}={}){
+   const op=copy(input);
+   if(!op||!validId(op.id)||!validId(op.freezeId)||!Number.isSafeInteger(op.expectedEpoch)||op.expectedEpoch<0||
+     !['freeze','resume'].includes(op.action))return Promise.reject(fail('INVALID_TRANSITION'));
+   const fingerprint=JSON.stringify([op.action,op.freezeId,op.expectedEpoch]);
+   const key='gate:'+op.id; // distinct from economic receipt keys (validId excludes colon)
+   return transact(db,['meta','profiles','receipts'],'readwrite',({get,put,done,abort})=>{
+     get('meta','authority',m=>{
+       checkGate(m);
+       get('receipts',key,old=>{
+         if(old){if(old.fingerprint!==fingerprint)throw fail('IDEMPOTENCY_CONFLICT');done({...old,replayed:true});return}
+         if(m.epoch!==op.expectedEpoch)throw fail('EPOCH_CONFLICT');
+         if(op.action==='freeze'&&m.phase!=='open')throw fail('ALREADY_FROZEN');
+         if(op.action==='resume'&&(m.phase!=='frozen'||m.freezeId!==op.freezeId))throw fail('FREEZE_MISMATCH');
+         if(!Number.isSafeInteger(m.epoch+1))throw fail('EPOCH_OVERFLOW');
+         const next={...m,epoch:m.epoch+1,phase:op.action==='freeze'?'frozen':'open',freezeId:op.action==='freeze'?op.freezeId:null};
+         const receipt={fingerprint,epoch:next.epoch,phase:next.phase,freezeId:next.freezeId,activationAllowed:false};
+         put('meta','authority',next);put('receipts',key,receipt);
+         if(abortBeforeCommit){abort(fail('INJECTED_ABORT'));return}
+         done({...receipt,replayed:false});
+       });
+     });
+   });
+ }
  // Exact request replay is allowed; the same ID with different content is denied.
  // No receipt pruning: removing receipts without a verified replay fence is unsafe.
  function apply(db,input,{abortBeforeCommit=false}={}){
    const op=copy(input);
    if(!op||!validId(op.id)||!validId(op.profileId)||!Number.isSafeInteger(op.expectedRevision)||op.expectedRevision<0||
-       !Number.isSafeInteger(op.deltaCoins)||!Number.isSafeInteger(op.deltaXp))return Promise.reject(fail('INVALID_OPERATION'));
-   const fingerprint=JSON.stringify([op.profileId,op.expectedRevision,op.deltaCoins,op.deltaXp]);
+       !Number.isSafeInteger(op.expectedEpoch)||op.expectedEpoch<0||!Number.isSafeInteger(op.deltaCoins)||!Number.isSafeInteger(op.deltaXp))return Promise.reject(fail('INVALID_OPERATION'));
+   const fingerprint=JSON.stringify([op.profileId,op.expectedRevision,op.expectedEpoch,op.deltaCoins,op.deltaXp]);
    return transact(db,['meta','profiles','receipts'],'readwrite',({get,put,done,abort})=>{
      get('meta','authority',m=>{
-       if(m?.schema!==V||m.mode!=='synthetic-shadow')throw fail('NOT_INITIALIZED');
+       checkGate(m);
        get('receipts',op.id,receipt=>{
          if(receipt){if(receipt.fingerprint!==fingerprint)throw fail('IDEMPOTENCY_CONFLICT');done({...receipt,replayed:true});return}
+         if(m.phase!=='open')throw fail('WRITER_FROZEN');
+         if(m.epoch!==op.expectedEpoch)throw fail('EPOCH_CONFLICT');
          get('profiles',op.profileId,record=>{
            if(!record)throw fail('UNKNOWN_PROFILE');
            if(record.revision!==op.expectedRevision)throw fail('REVISION_CONFLICT');
@@ -99,5 +134,5 @@
      });
    });
  }
- window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply});
+ window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply,gate,transition});
 })();
