@@ -55,6 +55,8 @@ withMatkvestBrowser(async(browser,url)=>{
   });
   await ctx.setOffline(true);
   const primary=await download(a,'Скачать аварийную копию');
+  assert.equal(await a.evaluate(()=>!!mk872Dialog),false,'Rescue must not open exit confirmation');
+  assert.equal(await a.evaluate(()=>mk872HasActiveLearning()),true,'Rescue must not abandon lesson');
   assert.equal(primary.complete,false);assert.equal(primary.automaticImport,false);
   assert.equal(primary.archiveEvidence.status,'not_collected');
   assert.equal(primary.snapshots.find(x=>x.key===failed.key).raw,failed.old);
@@ -64,6 +66,8 @@ withMatkvestBrowser(async(browser,url)=>{
   const pre=await a.evaluate(()=>mk306ReadArchiveRescueEvidence());
   await a.locator('#mk306-quota-rescue').getByRole('button',{name:'Подготовить копию с архивными возвратами',exact:true}).click();
   const full=await download(a,'Скачать копию с архивными возвратами');
+  assert.equal(await a.evaluate(()=>!!mk872Dialog),false,'Archive download must not open exit confirmation');
+  assert.equal(await a.evaluate(()=>mk872HasActiveLearning()),true);
   assert.equal(full.complete,false);assert.equal(full.automaticImport,false);
   assert.equal(full.archiveEvidence.status,'captured_readonly');assert(full.archiveEvidence.rows.some(x=>x.key===fixture.receipt));
   assert.deepEqual(full.archiveEvidence,pre);

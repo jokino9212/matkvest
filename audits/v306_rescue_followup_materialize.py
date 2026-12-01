@@ -15,6 +15,7 @@ def replace(old,new):
     s=s.replace(old,new,1)
 replace("function mk306QuotaRescueData(){", """// Additional candidate only: retain exact failed draft bytes without writing storage.
 const mk306FailedDrafts=new Map();
+const mk306RescueClickTargets=new WeakSet();
 function mk306QuotaRescueData(){""")
 replace('key==="mk_v877_corrupt_profiles_rescue"||key===APP_SETTINGS_KEY','key==="mk_v877_corrupt_profiles_rescue"||key===APP_SETTINGS_KEY||key.startsWith("mk872_learning_draft_v1_")')
 replace('snapshots,currentProfile,volatileProfiles:', '''snapshots,unsavedDrafts:Array.from(mk306FailedDrafts.values()),archiveEvidence:{status:"not_collected"},complete:false,currentProfile,volatileProfiles:''')
@@ -34,7 +35,7 @@ replace(' host.append(message,button);document.body.appendChild(host);',""" cons
  let prepared=null;
  archive.onclick=async()=>{
   if(prepared){
-   try{downloadJsonObject(prepared,"МатКвест - копия с архивными возвратами.json")}
+   try{mk306DownloadRescue(prepared,"МатКвест - копия с архивными возвратами.json");prepared=null;archive.textContent="Подготовить копию с архивными возвратами";note.textContent="Копия была подготовлена и отправлена на скачивание. При необходимости подготовьте новый снимок."}
    catch(error){note.textContent="Не удалось скачать подготовленную копию. Не закрывайте вкладку."}
    return;
   }
@@ -48,8 +49,21 @@ replace(' host.append(message,button);document.body.appendChild(host);',""" cons
   }catch(error){note.textContent="Архивная база недоступна. Скачайте обычную аварийную копию. Не закрывайте вкладку."}
   finally{archive.disabled=false}
  };
+ mk306RescueClickTargets.add(button);mk306RescueClickTargets.add(archive);
  host.append(message,button,note,archive);document.body.appendChild(host);""")
-replace("function mk306ShowQuotaRescue(){","""// Read-only existing IDB. Do not initialize a missing database during rescue.
+replace(' if(event.target?.closest?.(\'#mk872AvatarViewer\'))return;',''' if(mk306RescueClickTargets.has(event.target))return;
+ if(event.target?.closest?.('#mk872AvatarViewer'))return;''')
+replace('downloadJsonObject(mk306QuotaRescueData(),"МатКвест - аварийная копия.json")','mk306DownloadRescue(mk306QuotaRescueData(),"МатКвест - аварийная копия.json")')
+replace("function mk306ShowQuotaRescue(){","""// Only links created by this explicit rescue handler may bypass the lesson exit guard.
+function mk306DownloadRescue(data,filename){
+ const host=document.getElementById("mk306-quota-rescue");
+ if(!host)throw Error("RESCUE_HOST_UNAVAILABLE");
+ const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json;charset=utf-8"});
+ const url=URL.createObjectURL(blob),link=document.createElement("a");
+ link.href=url;link.download=filename;mk306RescueClickTargets.add(link);host.appendChild(link);
+ try{link.click()}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500)}
+}
+// Read-only existing IDB. Do not initialize a missing database during rescue.
 async function mk306ReadArchiveRescueEvidence(){
  if(typeof indexedDB?.databases!=="function")throw Error("ARCHIVE_ENUMERATION_UNAVAILABLE");
  const entry=(await indexedDB.databases()).find(d=>d.name==="matkvest-archive-refunds");
