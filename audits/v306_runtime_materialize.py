@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""CI-only materialization of partial actual v306 IndexedDB integration."""
+from pathlib import Path
+import hashlib
+p=Path("index.html")
+raw=p.read_bytes()
+if hashlib.sha256(raw).hexdigest()!="3e21deaf9f0aa6b4ba926e4dbdd8b7d04075f2992b4db81dbd37d0e0b7b28f2d":
+    raise SystemExit("Require exact accepted expanded hotfix")
+s=raw.decode("utf-8")
+def replace(old,new):
+    global s
+    if s.count(old)!=1: raise SystemExit("Ambiguous runtime integration anchor: "+repr(old[:100]))
+    s=s.replace(old,new,1)
+replace("function mk872ReadDraft(id=mk872ProfileId()){","function mk872ReadDraft(id=mk872ProfileId()){\n  if(window.mk306RuntimeActive?.())return window.mk306RuntimeReadDraft(id);")
+replace("function mk872DeleteDraft(id=mk872ProfileId()){","function mk872DeleteDraft(id=mk872ProfileId()){if(window.mk306RuntimeActive?.())return false;")
+replace("const draftRaw=JSON.stringify(d),rescueKey=JSON.stringify([profileId,d.attemptId]);","if(window.mk306RuntimeActive?.())return window.mk306RuntimeCaptureDraft(d);\n   const draftRaw=JSON.stringify(d),rescueKey=JSON.stringify([profileId,d.attemptId]);")
+replace("</body></html>",'<script src="audits/v306_idb_shadow_candidate.js"></script>\n<script src="audits/v306_runtime_bridge.js"></script>\n</body></html>')
+p.write_bytes(s.encode("utf-8"))
+print("V306_ISOLATED_RUNTIME_SHA256",hashlib.sha256(p.read_bytes()).hexdigest())

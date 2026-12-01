@@ -1,0 +1,157 @@
+/* Materialized only into an isolated synthetic loopback copy of actual v306.
+ * This is a partial integration, not a cutover. No live source import.
+ * All unsupported legacy writes fail closed after explicit activation.
+ */
+(() => {
+ 'use strict';
+ if(location.hostname!=='127.0.0.1'||location.protocol!=='http:'||
+    new URLSearchParams(location.search).get('mk306_runtime')!=='synthetic'||
+    sessionStorage.getItem('mk306_runtime_fixture')!=='synthetic')return;
+ const api=window.mk306SyntheticIdb,clone=x=>structuredClone(x);
+ const fail=code=>Object.assign(new Error(code),{code});
+ let db,commit,active=false,blocked=false,epoch=null,selected=null,tail=Promise.resolve(),lastError=null,legacyAttempts=0,source=null,sequence=0;
+ const cache=new Map(),names=new Map(),pending=new Map();
+ const rawSource=()=>JSON.stringify(Object.keys(localStorage).sort().map(k=>[k,localStorage.getItem(k)]));
+ const deny=()=>{legacyAttempts++;throw fail('LEGACY_WRITE_DISABLED_IN_SYNTHETIC_RUNTIME')};
+ function assertSource(){
+   if(!active||blocked)throw fail('RUNTIME_BLOCKED');
+   if(rawSource()!==source){blocked=true;throw fail('HISTORICAL_SOURCE_CHANGED')}
+ }
+ function project(id){
+   const rec=cache.get(id);if(!rec)throw fail('UNKNOWN_PROFILE');
+   const next={};
+   for(const [key,name] of names)next[name]=clone(cache.get(key).profile);
+   profiles=next;currentProfile=names.get(id);state={...EMPTY_STATE,...clone(rec.profile)};
+   mk305LocalProfiles=clone(next);selected=id;
+ }
+ // Use the real v306 chest rules and catalog helpers, without the legacy
+ // synchronous save/reveal boundary. No UI effect until transaction complete.
+ function reduce(record,op){
+   const p=record.profile;
+   if(op.type==='draft.capture'){
+     const d=op.payload.draft;
+     if(!d||d.schema!==2||d.profileId!==p.profileId||typeof d.attemptId!=='string'||!d.attemptId||
+        !['block','quick'].includes(d.mode)||!d.values||typeof d.values!=='object')throw fail('INVALID_LEGACY_DRAFT');
+     if(record.draft&&record.draft.attemptId!==d.attemptId)throw fail('ACTIVE_ATTEMPT_CONFLICT');
+     if(Array.isArray(p.attemptHistory)&&p.attemptHistory.some(r=>String(r.id)===d.attemptId&&r.status==='finished'))throw fail('ATTEMPT_ALREADY_COMPLETED');
+     record.draft=clone(d);return {record,result:{attemptId:d.attemptId,updatedAt:d.updatedAt}};
+   }
+   if(op.type!=='chest.open')throw fail('UNINTEGRATED_RUNTIME_COMMAND');
+   if(Object.keys(op.payload).length)throw fail('INVALID_CHEST_PAYLOAD');
+   normalizeProfileShopData(p,{syncRewards:false});mk861NormalizeChestProfile(p);
+   if(MK861_POOL_VALIDATION_ERRORS.length)throw fail('INVALID_CHEST_POOL');
+   if(mk861ChestCollectionComplete(p))throw fail('CHEST_COLLECTION_COMPLETE');
+   if(Number(p.coins||0)<MK861_CHEST_PRICE)throw fail('INSUFFICIENT_COINS');
+   const rarity=mk861RollRarity(p.chestPity),picked=mk861PickArray(mk861UnownedEntries(p,rarity));
+   const compensation=!picked,compensationCoins=compensation?MK861_CHEST_COMPENSATION[rarity]:0;
+   const bonusXp=picked?MK305_CHEST_XP[rarity]:0;
+   p.xp=Number(p.xp||0)+bonusXp;p.chestStats.bonusXp+=bonusXp;
+   p.coins=Number(p.coins||0)-MK861_CHEST_PRICE+compensationCoins;
+   if(picked){
+     p.inventory[picked.type]=Array.isArray(p.inventory[picked.type])?p.inventory[picked.type]:[];
+     if(!p.inventory[picked.type].includes(picked.item.id))p.inventory[picked.type].push(picked.item.id);
+     if(!p.chestOwnedIds.includes(picked.item.id))p.chestOwnedIds.push(picked.item.id);
+     mk865SetAcquisition(p,picked.type,picked.item.id,'chest',0,Date.now());
+   }
+   p.chestPity=mk861NextPity(p.chestPity,rarity);
+   p.chestStats.totalOpened++;
+   if(rarity==='rare')p.chestStats.rareCount++;else if(rarity==='epic')p.chestStats.epicCount++;else p.chestStats.legendaryCount++;
+   p.chestStats.compensationCoins+=compensationCoins;p.chestStats.lastOpenedAt=Date.now();
+   const h={transactionId:'chest:'+crypto.randomUUID(),rarity,rewardId:picked?.item?.id||null,type:picked?.type||null,timestamp:p.chestStats.lastOpenedAt,compensation,compensationCoins,bonusXp};
+   p.chestHistory=[...(p.chestHistory||[]),h].slice(-MK861_CHEST_HISTORY_LIMIT);
+   normalizeProfileShopData(p,{syncRewards:false});mk861NormalizeChestProfile(p);ensureProfileIdentity(p,{touch:true});
+   return {record,result:{...h,coinsAfter:p.coins,pity:clone(p.chestPity)}};
+ }
+ function enqueue(id,type,payload){
+   const captured=clone(payload),operationId='runtime_'+crypto.randomUUID(),n=++sequence;
+   const promise=tail.then(async()=>{
+     assertSource();
+     const rec=cache.get(id);if(!rec)throw fail('UNKNOWN_PROFILE');
+     const receipt=await commit({id:operationId,profileId:id,expectedEpoch:epoch,expectedRevision:rec.revision,type,payload:captured});
+     const latest=await api.read(db,id);cache.set(id,latest);
+     // A later writer might have already committed; render the latest durable profile.
+     if(selected===id&&type==='chest.open')project(id);
+     if(type==='draft.capture'&&pending.get(id)?.sequence===n)pending.delete(id);
+     // No assertion of atomicity across stores. Stop further commands on drift.
+     if(rawSource()!==source)blocked=true;
+     lastError=null;
+     return receipt;
+   });
+   tail=promise.then(()=>true,e=>{lastError=e.code||e.name||String(e);return false});
+   return {promise,n};
+ }
+ function captureDraft(d){
+   if(!active)return false;
+   if(d.profileId!==selected){lastError='DRAFT_PROFILE_MISMATCH';return false}
+   const {promise,n}=enqueue(selected,'draft.capture',{draft:d});
+   pending.set(selected,{sequence:n,draft:clone(d)});
+   promise.catch(()=>{});
+   // Legacy synchronous callers must not mistake a queued IDB write for durability.
+   return false;
+ }
+ function readDraft(id){return cache.has(id)&&cache.get(id).draft?clone(cache.get(id).draft):null}
+ async function openChest(){
+   if(!active||MK861_CHEST_TRANSACTION_LOCK)return null;
+   MK861_CHEST_TRANSACTION_LOCK=true;
+   try{
+     const id=selected,{promise}=enqueue(id,'chest.open',{}),receipt=await promise;
+     const r=receipt.result;
+     if(selected!==id||blocked){MK861_CHEST_TRANSACTION_LOCK=false;return null}
+     const result={...r,item:r.rewardId?catalogItem(r.type,r.rewardId):null};
+     MK861_PENDING_REVEAL=result;
+     stats();if(typeof mk861ShowReveal==='function')mk861ShowReveal(result);else MK861_CHEST_TRANSACTION_LOCK=false;
+     return result;
+   }catch(e){lastError=e.code||e.name||String(e);MK861_CHEST_TRANSACTION_LOCK=false;return null}
+ }
+ async function select(i){
+   await tail;assertSource();
+   const name=window._profileNames?.[i],id=[...names].find(([,v])=>v===name)?.[0];
+   if(!id)throw fail('UNKNOWN_PROFILE');
+   if(pending.size)throw fail('PENDING_DRAFT');
+   if(mk872HasActiveLearning())throw fail('ACTIVE_LESSON');
+   cache.set(id,await api.read(db,id));project(id);stats();closeModal();return true;
+ }
+ function installGuard(){
+   const set=Storage.prototype.setItem,remove=Storage.prototype.removeItem,clear=Storage.prototype.clear;
+   Storage.prototype.setItem=function(k,v){if(this===localStorage)deny();return set.call(this,k,v)};
+   Storage.prototype.removeItem=function(k){if(this===localStorage)deny();return remove.call(this,k)};
+   Storage.prototype.clear=function(){if(this===localStorage)deny();return clear.call(this)};
+   mkV877ProtectedSet=deny;mk305PublishProfiles=deny;mk305QueueProtectedWrite=deny;mk305DrainWrites=deny;
+   mkV877WriteReplacement=deny;mk305WithProfileTransaction=async()=>{lastError='UNINTEGRATED_LEGACY_TRANSACTION';return null};
+   save=deny;persistSilently=deny;
+   mk861OpenChestTransaction=openChest;selectProfile=select;
+   window.addEventListener('storage',e=>{if(e.storageArea===localStorage&&rawSource()!==source)blocked=true});
+ }
+ async function start({initialize=false}={}){
+   if(active)throw fail('ALREADY_ACTIVE');
+   if(!mk854HistoryReady||mkV877CorruptProfiles)throw fail('LEGACY_BOOT_NOT_READY');
+   if(await mk305FlushWrites()===false)throw fail('LEGACY_BOOT_WRITE_FAILED');
+   db=await api.open();
+   if(initialize){
+     // Fresh test fixture only, generated by the actual v306 boot in an empty
+     // browser context. Never import an arbitrary user-supplied profile set.
+     if(Object.keys(profiles).length!==1)throw fail('FIXTURE_NOT_FRESH');
+     const a=clone(state);a.mk306SyntheticName=currentProfile;
+     normalizeProfileShopData(a,{syncRewards:false});mk861NormalizeChestProfile(a);
+     const b=clone(a);b.profileId='synthetic_other_'+crypto.randomUUID();b.mk306SyntheticName='Синтетический второй ученик';b.coins=50;b.xp=0;
+     await api.seed(db,{synthetic:true,sourceRevision:'isolated_runtime_fixture',profiles:[a,b]});
+   }
+   const snap=JSON.parse((await api.checkpoint(db)).raw);
+   for(const [id,rec] of snap.records.profiles){
+     if(typeof rec.profile.mk306SyntheticName!=='string')throw fail('NOT_RUNTIME_FIXTURE');
+     names.set(id,rec.profile.mk306SyntheticName);cache.set(id,rec);
+   }
+   if(names.size!==2||new Set(names.values()).size!==2)throw fail('NOT_RUNTIME_FIXTURE');
+   const gate=await api.gate(db);if(gate.phase!=='open')throw fail('WRITER_FROZEN');
+   epoch=gate.epoch;commit=api.bindRuntime(db,reduce);
+   const id=cache.has(state.profileId)?state.profileId:[...names].find(([,n])=>n===currentProfile)?.[0];
+   if(!id)throw fail('FIXTURE_IDENTITY_MISMATCH');
+   source=rawSource();active=true;project(id);installGuard();
+   return {selected:id,profiles:[...names],epoch};
+ }
+ window.mk306RuntimeActive=()=>active;
+ window.mk306RuntimeCaptureDraft=captureDraft;
+ window.mk306RuntimeReadDraft=readDraft;
+ window.mk306Runtime=Object.freeze({start,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
+   status:()=>({active,blocked,lastError,legacyAttempts,selected,epoch,pending:[...pending.values()].map(clone)})});
+})();
