@@ -287,7 +287,8 @@ withMatkvestBrowser(async(browser,url)=>{
   const correct=await solution();
   await fill({...correct,quizFracWhole:String(Number(correct.quizFracWhole)+10)});
   await a.locator('#quizCheck').click();
-  await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='learning.check');
+  try{await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='learning.check',{},{timeout:5000})}
+  catch(e){console.error('V306_LEARNING_CHECK_DIAGNOSTICS',JSON.stringify(await a.evaluate(()=>({status:mk306Runtime.status(),q,raw:quizInputRaw(q),evaluation:quizInputEvaluation(q,quizInputRaw(q)),answered,blockSession,button:document.getElementById('quizCheck')?.outerHTML,feedback:document.getElementById('qfb')?.textContent,handler:checkQuizInput.toString().slice(0,2000)}))));throw e}
   assert.equal(await a.evaluate(()=>mk306Runtime.flush()),true);
   const wrong=await read(a,id);
   assert.equal(wrong.profile.xp,Math.max(0,initial.profile.xp-2));assert.equal(wrong.profile.coins,initial.profile.coins);
