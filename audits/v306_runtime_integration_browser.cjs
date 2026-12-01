@@ -4,7 +4,7 @@ const {generateKeyPairSync,sign}=require('node:crypto');
 const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
 const pass=x=>console.log('V306_RUNTIME_PASS '+x);
 async function boot(ctx,address){
- const p=await ctx.newPage();p.on('pageerror',e=>console.log('V306_RUNTIME_PAGE_ERROR',String(e)));p.on('console',m=>{if(m.text().startsWith('V306_GENERATOR_REJECTED'))console.log(m.text())});
+ const p=await ctx.newPage();p.on('pageerror',e=>console.log('V306_RUNTIME_PAGE_ERROR',String(e)));p.on('console',m=>{if(/^V306_(GENERATOR_REJECTED|JSON_REJECTION)/.test(m.text()))console.log(m.text())});
  await p.addInitScript(()=>sessionStorage.setItem('mk306_runtime_fixture','synthetic'));
  await p.goto(address);await p.waitForFunction(()=>mk854HistoryReady&&typeof mk306Runtime?.start==='function');
  await p.waitForLoadState('load');await p.evaluate(()=>mk305FlushWrites());

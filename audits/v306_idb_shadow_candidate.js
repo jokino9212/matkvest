@@ -10,18 +10,19 @@
  const copy=x=>structuredClone(x);
  // The synthetic checkpoint uses JSON. Refuse values that JSON silently
  // coerces/drops rather than emitting an apparently complete lossy backup.
- function assertJsonLossless(value,stack=new Set()){
+ function assertJsonLossless(value,stack=new Set(),path='$'){
+   const invalid=reason=>Object.assign(fail('NON_JSON_VALUE'),{jsonPath:path,jsonReason:reason});
    if(value===null||typeof value==='string'||typeof value==='boolean')return;
    if(typeof value==='number'&&Number.isFinite(value)&&!Object.is(value,-0))return;
-   if(!value||typeof value!=='object'||stack.has(value))throw fail('NON_JSON_VALUE');
+   if(!value||typeof value!=='object'||stack.has(value))throw invalid(Object.is(value,-0)?'negative-zero':stack.has(value)?'cycle':typeof value);
    stack.add(value);
    try{
      if(Array.isArray(value)){
-       if(Object.keys(value).length!==value.length)throw fail('NON_JSON_VALUE');
-       for(let i=0;i<value.length;i++){if(!Object.hasOwn(value,i))throw fail('NON_JSON_VALUE');assertJsonLossless(value[i],stack)}
+       if(Object.keys(value).length!==value.length)throw invalid('sparse-or-extra-array-keys');
+       for(let i=0;i<value.length;i++){if(!Object.hasOwn(value,i))throw invalid('array-hole');assertJsonLossless(value[i],stack,path+'['+i+']')}
      }else{
-       if(Object.getPrototypeOf(value)!==Object.prototype&&Object.getPrototypeOf(value)!==null)throw fail('NON_JSON_VALUE');
-       for(const key of Object.keys(value))assertJsonLossless(value[key],stack);
+       if(Object.getPrototypeOf(value)!==Object.prototype&&Object.getPrototypeOf(value)!==null)throw invalid('non-plain-object');
+       for(const key of Object.keys(value))assertJsonLossless(value[key],stack,path+'.'+key);
      }
    }finally{stack.delete(value)}
  }
@@ -354,7 +355,9 @@
              if(!candidate||!candidate.record||!candidate.result||typeof candidate.then==='function')throw fail('INVALID_RUNTIME_RESULT');
              const next=candidate.record;next.revision=record.revision+1;
              if(next.profile?.profileId!==op.profileId)throw fail('IDENTITY_CHANGE');
-             checkProfile(next.profile);assertJsonLossless(next);assertJsonLossless(candidate.result);
+             checkProfile(next.profile);
+             try{assertJsonLossless(next,new Set(),'record');assertJsonLossless(candidate.result,new Set(),'result')}
+             catch(e){if(e.code==='NON_JSON_VALUE')console.error('V306_JSON_REJECTION',JSON.stringify({type:op.type,path:e.jsonPath,reason:e.jsonReason}));throw e}
              const receipt={fingerprint,operationId:op.id,profileId:op.profileId,revision:next.revision,type:op.type,result:candidate.result};
              put('profiles',op.profileId,next);put('receipts',key,receipt);
              if(op.type==='stage.complete')put('receipts',attemptKey,{profileId:op.profileId,attemptId,revision:next.revision,operationId:op.id});
