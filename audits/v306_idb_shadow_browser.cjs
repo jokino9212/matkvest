@@ -1,0 +1,96 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
+const {readFileSync}=require('node:fs');
+const source=readFileSync(require('node:path').join(__dirname,'v306_idb_shadow_candidate.js'),'utf8');
+const pass=name=>console.log('V306_IDB_PASS '+name);
+async function boot(page,url){
+ await page.goto(url);
+ await page.addScriptTag({content:source});
+ await page.evaluate(async()=>{window.db=await mk306SyntheticIdb.open()});
+}
+const apply=(page,op,options)=>page.evaluate(({op,options})=>mk306SyntheticIdb.apply(db,op,options).then(value=>({value}),error=>({code:error.code||error.name})),{op,options});
+const read=(page,id)=>page.evaluate(id=>mk306SyntheticIdb.read(db,id),id);
+withMatkvestBrowser(async(browser,url)=>{
+ const context=await browser.newContext({serviceWorkers:'block'});
+ const address=new URL('__idb_synthetic_audit__',url).href;
+ try{
+  await context.route(address,r=>r.fulfill({contentType:'text/html',body:'<!doctype html><title>Synthetic IDB test</title>'}));
+  const a=await context.newPage(),b=await context.newPage();
+  await Promise.all([boot(a,address),boot(b,address)]);
+  const data={synthetic:true,sourceRevision:'synthetic_seed_1',profiles:[
+   {profileId:'student_a',coins:1000,xp:500,history:['retain'],inventory:['pet_a']},
+   {profileId:'student_b',coins:200,xp:20,history:['other']}
+  ]};
+  const seed=p=>p.evaluate(s=>mk306SyntheticIdb.seed(db,s).then(value=>({value}),error=>({code:error.code||error.name})),data);
+  const seeds=await Promise.all([seed(a),seed(b)]);
+  assert.equal(seeds.filter(x=>x.value?.initialized).length,1);assert.equal(seeds.filter(x=>x.code==='ALREADY_INITIALIZED').length,1);
+  pass('concurrent seed single initialization');
+  const op={id:'op_a',profileId:'student_a',expectedRevision:0,deltaCoins:-200,deltaXp:40};
+  const competing={...op,id:'op_b'};
+  const outcomes=await Promise.all([apply(a,op),apply(b,competing)]);
+  assert.equal(outcomes.filter(x=>x.value&&!x.value.replayed).length,1);assert.equal(outcomes.filter(x=>x.code==='REVISION_CONFLICT').length,1);
+  const winner=outcomes[0].value?op:competing;
+  assert.equal((await read(a,'student_a')).profile.coins,800);
+  pass('two tabs competing CAS exactly one writer');
+  const replay=await Promise.all([apply(a,winner),apply(b,winner)]);
+  assert(replay.every(x=>x.value?.replayed===true&&x.value.revision===1&&x.value.coins===800));
+  assert.equal((await apply(b,{...winner,deltaCoins:-201})).code,'IDEMPOTENCY_CONFLICT');
+  assert.equal((await apply(b,{...winner,profileId:'student_b'})).code,'IDEMPOTENCY_CONFLICT');
+  pass('duplicate receipt replay and changed-payload rejection');
+  const abortOp={id:'abort_a',profileId:'student_a',expectedRevision:1,deltaCoins:17,deltaXp:3};
+  assert.equal((await apply(a,abortOp,{abortBeforeCommit:true})).code,'INJECTED_ABORT');
+  assert.equal((await read(b,'student_a')).revision,1);
+  const recovered=await apply(b,abortOp);
+  assert.equal(recovered.value.revision,2);assert.equal(recovered.value.replayed,false);
+  assert.equal((await read(a,'student_a')).profile.coins,817);
+  pass('abort rolls back profile and receipt together');
+  assert.equal((await apply(a,{id:'negative',profileId:'student_a',expectedRevision:2,deltaCoins:-10000,deltaXp:0})).code,'INVALID_PROFILE');
+  assert.equal((await apply(a,{id:'unknown',profileId:'student_missing',expectedRevision:0,deltaCoins:0,deltaXp:0})).code,'UNKNOWN_PROFILE');
+  assert.deepEqual((await read(a,'student_b')).profile,data.profiles[1]);
+  assert.deepEqual((await read(a,'student_a')).profile.history,['retain']);
+  assert.deepEqual((await read(a,'student_a')).profile.inventory,['pet_a']);
+  pass('profile isolation and preservation');
+  await a.evaluate(()=>db.close());await b.evaluate(()=>db.close());
+  await a.reload();await a.addScriptTag({content:source});await a.evaluate(async()=>{window.db=await mk306SyntheticIdb.open()});
+  assert.equal((await read(a,'student_a')).revision,2);assert.equal((await apply(a,abortOp)).value.replayed,true);
+  pass('reopen and reload durable receipt');
+  await context.setOffline(true);
+  assert.equal((await apply(a,{id:'offline',profileId:'student_a',expectedRevision:2,deltaCoins:1,deltaXp:0})).value.coins,818);
+  await context.setOffline(false);
+  pass('offline commit');
+  const native=await a.evaluate(async()=>{
+    let exhausted=false;
+    for(let i=0;i<10000;i++){try{localStorage.setItem('__quota_synthetic_'+i,'x'.repeat(65536))}catch(e){if(e.name!=='QuotaExceededError')throw e;exhausted=true;break}}
+    const result=await mk306SyntheticIdb.apply(db,{id:'quota_independent',profileId:'student_a',expectedRevision:3,deltaCoins:1,deltaXp:0});
+    return {exhausted,coins:result.coins};
+  });
+  assert.deepEqual(native,{exhausted:true,coins:819});
+  pass('native localStorage full while IDB transaction succeeds');
+  // Simulate upgrade from another tab: old handle must be closed, never silently reopen lower schema.
+  await boot(b,address);
+  const upgraded=await b.evaluate(()=>new Promise((resolve,reject)=>{
+    const req=indexedDB.open('matkvest-v306-idb-synthetic-audit-v1',2);
+    req.onblocked=()=>reject(Error('versionchange blocked'));
+    req.onerror=()=>reject(req.error);req.onsuccess=()=>{req.result.close();resolve(true)};
+  }));
+  assert.equal(upgraded,true);
+  assert.equal((await apply(a,{id:'closed',profileId:'student_a',expectedRevision:4,deltaCoins:1,deltaXp:0})).code,'InvalidStateError');
+  assert.equal(await a.evaluate(()=>mk306SyntheticIdb.open().then(()=>false,e=>e.name==='VersionError')),true);
+  pass('versionchange closes old handles and downgrade fails closed');
+ }finally{await context.close()}
+ const large=await browser.newContext({serviceWorkers:'block'});
+ try{
+  await large.route(address,r=>r.fulfill({contentType:'text/html',body:'<!doctype html><title>Large synthetic data</title>'}));
+  const p=await large.newPage();await boot(p,address);
+  const result=await p.evaluate(async()=>{
+    const profiles=Array.from({length:100},(_,i)=>({profileId:'large_'+i,coins:i,xp:i,history:[crypto.randomUUID()+'x'.repeat(100000)]}));
+    const bytes=JSON.stringify(profiles).length;
+    const init=await mk306SyntheticIdb.seed(db,{synthetic:true,sourceRevision:'large_seed',profiles});
+    const last=await mk306SyntheticIdb.read(db,'large_99');
+    return {count:init.count,bytes,lastCoins:last.profile.coins,historyLength:last.profile.history[0].length};
+  });
+  assert.equal(result.count,100);assert(result.bytes>10000000);assert.equal(result.lastCoins,99);assert.equal(result.historyLength,100036);
+  pass('100 profiles over 10 MB synthetic payload');
+ }finally{await large.close()}
+}).catch(e=>{console.error(e);process.exitCode=1});
