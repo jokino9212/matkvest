@@ -310,6 +310,39 @@
    tail=promise.then(()=>true,e=>{lastError=e.code||e.name||String(e);return false});
    return promise.catch(()=>null);
  }
+ async function showArchivedProfiles(){
+   if(!teacherUnlocked)return openTeacherEntry();
+   try{
+     await tail;assertSource();
+     const rows=(await api.runtimeDirectory(db)).filter(([,r])=>r.archivedAt!==undefined);
+     show('<div class="mtop"><h2>Архив учеников</h2></div><div id="mk306ArchiveRows"></div><button class="btn" id="mk306ArchiveBack">Закрыть</button>');
+     const host=document.getElementById('mk306ArchiveRows');
+     for(const [id,r] of rows){
+       const row=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input'),button=document.createElement('button');
+       label.textContent=r.profile.mk306SyntheticName;input.placeholder='Точное имя ученика';input.setAttribute('aria-label','Имя '+r.profile.mk306SyntheticName);
+       button.textContent='Восстановить';button.className='btn';button.disabled=true;
+       input.oninput=()=>{button.disabled=input.value.trim()!==r.profile.mk306SyntheticName};
+       button.onclick=async()=>{button.disabled=true;const res=await unarchiveProfile(id,r,input.value);if(res?.committed){await showArchivedProfiles()}else{button.disabled=false;const msg=document.createElement('p');msg.textContent='Не восстановлено: '+lastError;row.append(msg)}};
+       row.append(label,input,button);host.append(row);
+     }
+     if(!rows.length)host.textContent='Архив пуст';
+     document.getElementById('mk306ArchiveBack').onclick=()=>closeModal();
+   }catch(e){lastError=e.code||e.name||String(e);return null}
+ }
+ function unarchiveProfile(id,snapshot,value){
+   if(!teacherUnlocked||snapshot.profile.mk306SyntheticName!==String(value||'').trim()){lastError='ARCHIVE_CONFIRMATION_REQUIRED';return Promise.resolve(null)}
+   const promise=tail.then(async()=>{
+     assertSource();
+     if(!teacherUnlocked||pending.size||mk872HasActiveLearning())throw fail('ARCHIVE_CONFIRMATION_REQUIRED');
+     const receipt=await profileCommit({id:'profile_'+crypto.randomUUID(),action:'unarchive',profileId:id,name:snapshot.profile.mk306SyntheticName,style:'default',expectedEpoch:epoch,expectedRevision:snapshot.revision});
+     lastCommitted=clone(receipt);
+     try{await refreshDirectory();project(selected);stats();if(rawSource()!==source)throw fail('HISTORICAL_SOURCE_CHANGED');lastError=null;}
+     catch(e){blocked=true;lastError='COMMITTED_PROJECTION_FAILED';return {...receipt,committed:true,presentationPending:true}}
+     return {...receipt,committed:true};
+   });
+   tail=promise.then(()=>true,e=>{lastError=e.code||e.name||String(e);return false});
+   return promise.catch(()=>null);
+ }
  async function select(i){
    await tail;assertSource();
    const name=window._profileNames?.[i],id=[...names].find(([,v])=>v===name)?.[0];
@@ -341,6 +374,8 @@
    saveProfileEdit854=(name=document.getElementById('mk854NicknameInput')?.value,style=mk854EditStyleId)=>profileCommand('rename',name,style);
    // Keep the destructive synchronous legacy entry point disabled.
    deleteProfileById=deny;
+   const previousTeacherDashboard=openTeacherDashboard;
+   openTeacherDashboard=function(...args){const result=previousTeacherDashboard.apply(this,args);if(teacherUnlocked){const button=document.createElement('button');button.className='btn';button.id='mk306OpenArchive';button.textContent='Архив учеников';button.onclick=showArchivedProfiles;modal.append(button);}return result};
    requestTeacherDelete=showArchiveConfirmation;
    confirmTeacherDeleteFinal=(id,value)=>archiveProfile(id,value);
    claimQuest=claimLearningQuest;
@@ -397,6 +432,6 @@
  window.mk306RuntimeActive=()=>active;
  window.mk306RuntimeCaptureDraft=captureDraft;
  window.mk306RuntimeReadDraft=readDraft;
- window.mk306Runtime=Object.freeze({start,recoverSignedDraft,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
+ window.mk306Runtime=Object.freeze({start,showArchivedProfiles,recoverSignedDraft,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
    status:()=>({active,blocked,lastError,legacyAttempts,selected,epoch,lastCommitted:clone(lastCommitted),pending:[...pending.values()].map(clone)})});
 })();

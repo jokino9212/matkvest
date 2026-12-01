@@ -448,7 +448,7 @@
    if(typeof reduce!=='function')throw fail('INVALID_RUNTIME_REDUCER');
    return function command(input,{abortBeforeCommit=false}={}){
      const op=copy(input);
-     if(!op||!validId(op.id)||!validId(op.profileId)||!validRuntimeName(op.name)||!['create','rename','archive'].includes(op.action)||
+     if(!op||!validId(op.id)||!validId(op.profileId)||!validRuntimeName(op.name)||!['create','rename','archive','unarchive'].includes(op.action)||
         !Number.isSafeInteger(op.expectedEpoch)||op.expectedEpoch<0||
         (op.action==='create'?op.expectedRevision!==null:!Number.isSafeInteger(op.expectedRevision)||op.expectedRevision<0)||
         typeof op.style!=='string')return Promise.reject(fail('INVALID_PROFILE_COMMAND'));
@@ -463,10 +463,12 @@
            if(rows.some(([id,r])=>id!==op.profileId&&r.profile.mk306SyntheticName===op.name))throw fail('PROFILE_NAME_TAKEN');
            if(op.action==='create'&&old)throw fail('PROFILE_ID_TAKEN');
            if(op.action!=='create'&&(!old||old.revision!==op.expectedRevision))throw fail('REVISION_CONFLICT');
-           if(old?.archivedAt!==undefined)throw fail('PROFILE_ARCHIVED');
+           if(op.action==='unarchive'){if(old?.archivedAt===undefined||old.profile.mk306SyntheticName!==op.name)throw fail('UNARCHIVE_NOT_ALLOWED')}
+           else if(old?.archivedAt!==undefined)throw fail('PROFILE_ARCHIVED');
            if(op.action==='archive'&&(old.profile.mk306SyntheticName!==op.name||rows.filter(([,r])=>r.archivedAt===undefined).length<=1))throw fail('ARCHIVE_NOT_ALLOWED');
            if(old&&(old.draft||old.profile.activeAttempt))throw fail('ACTIVE_ATTEMPT_CONFLICT');
-           const next=op.action==='archive'?{...copy(old),archivedAt:Date.now()}:reduce(old?copy(old):null,copy(op));
+           const next=op.action==='archive'?{...copy(old),archivedAt:Date.now()}:op.action==='unarchive'?copy(old):reduce(old?copy(old):null,copy(op));
+           if(op.action==='unarchive')delete next.archivedAt;
            if(!next||typeof next.then==='function'||next.profile?.profileId!==op.profileId||next.profile.mk306SyntheticName!==op.name)throw fail('INVALID_PROFILE_RESULT');
            checkProfile(next.profile);next.revision=old?old.revision+1:0;
            if(!Number.isSafeInteger(next.revision))throw fail('REVISION_OVERFLOW');

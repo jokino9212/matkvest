@@ -178,6 +178,19 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.deepEqual(await read(owner,id),archived);
   assert.equal(await source(owner),legacy);assert.deepEqual(await read(owner,first.selected),original);
   pass('actual teacher archive confirmation, preserved complete profile and receipt, stale tab cannot write');
+  await owner.evaluate(()=>mk306Runtime.showArchivedProfiles());
+  await owner.getByRole('textbox',{name:'Имя Новое имя'}).fill('Неправильно');
+  assert.equal(await owner.getByRole('button',{name:'Восстановить',exact:true}).isDisabled(),true);
+  await owner.getByRole('textbox',{name:'Имя Новое имя'}).fill('Новое имя');
+  await owner.getByRole('button',{name:'Восстановить',exact:true}).click();
+  await owner.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='profile.unarchive');
+  assert.equal(await owner.evaluate(()=>mk306Runtime.flush()),true);
+  const restored=await read(owner,id);assert.deepEqual(restored.profile,archived.profile);assert.equal(restored.archivedAt,undefined);assert.equal(restored.revision,archived.revision+1);
+  assert.equal(await owner.evaluate(()=>Object.hasOwn(profiles,'Новое имя')),true);
+  assert.equal(await loser.evaluate(()=>mk861OpenChestTransaction()),null);
+  assert.equal((await status(loser)).lastError,'REVISION_CONFLICT');
+  assert.deepEqual(await read(owner,id),restored);assert.equal(await source(owner),legacy);
+  pass('teacher archive restore uses exact confirmation, same identity and bytes, stale writer still fenced by revision');
  }finally{await lifecycle.close()}
  // A real legacy quest is completed in the fixture, then actual claim UI
  // callback is routed through IndexedDB. No arbitrary reward delta accepted.
