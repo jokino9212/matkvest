@@ -98,5 +98,47 @@
    try{sourceMatches=JSON.stringify(capture())===JSON.stringify(record.evidence)}catch(_){}
    return {record,sourceMatches,activationAllowed:false,reason:sourceMatches?'WRITER_EXCLUSION_UNPROVEN':'SOURCE_CHANGED'};
  }
- window.mk306SyntheticMigration=Object.freeze({open,stage,read,inspect});
+ // Separate immutable import evidence namespace. No application of imported
+ // profiles, balances, settings or receipts, even if a digest is valid.
+ async function validateCheckpoint(input){
+   const data=copy(input);
+   if(!data||typeof data.raw!=='string'||data.raw.length>32*1024*1024||
+      typeof data.sha256!=='string'||!/^[a-f0-9]{64}$/.test(data.sha256))throw fail('INVALID_IMPORT');
+   if(typeof window.mk306SyntheticIdb?.inspectCheckpoint!=='function')throw fail('CHECKPOINT_VALIDATOR_UNAVAILABLE');
+   const result=await window.mk306SyntheticIdb.inspectCheckpoint(data);
+   if(result.activationAllowed!==false||result.restoreAllowed!==false)throw fail('UNSAFE_VALIDATOR_RESULT');
+   return {raw:data.raw,sha256:data.sha256};
+ }
+ async function stageCheckpoint(db,id,input,{abortBeforeCommit=false}={}){
+   if(!validId(id))throw fail('INVALID_STAGE_ID');
+   const checkpoint=await validateCheckpoint(input),key='import:'+id;
+   const record={id,schema:1,mode:'untrusted-checkpoint-evidence',checkpoint,activationAllowed:false,restoreAllowed:false};
+   return access(db,'readwrite',(store,done,abort)=>{
+     const req=store.get(key);
+     req.onsuccess=()=>{
+       try{
+         const old=req.result;
+         if(old){
+           if(JSON.stringify(old)!==JSON.stringify(record))throw fail('IMPORT_ID_CONFLICT');
+           done({id,sha256:checkpoint.sha256,replayed:true,restoreAllowed:false});return;
+         }
+         store.add(record,key);
+         if(abortBeforeCommit){abort(fail('INJECTED_ABORT'));return}
+         done({id,sha256:checkpoint.sha256,replayed:false,restoreAllowed:false});
+       }catch(e){abort(e)}
+     };
+   });
+ }
+ async function readCheckpoint(db,id){
+   if(!validId(id))throw fail('INVALID_STAGE_ID');
+   const record=await access(db,'readonly',(store,done)=>{
+     const req=store.get('import:'+id);req.onsuccess=()=>done(req.result);
+   });
+   if(!record)throw fail('IMPORT_NOT_FOUND');
+   if(record.id!==id||record.schema!==1||record.mode!=='untrusted-checkpoint-evidence'||
+      record.activationAllowed!==false||record.restoreAllowed!==false)throw fail('CORRUPT_IMPORT');
+   await validateCheckpoint(record.checkpoint);
+   return copy(record);
+ }
+ window.mk306SyntheticMigration=Object.freeze({open,stage,read,inspect,stageCheckpoint,readCheckpoint});
 })();

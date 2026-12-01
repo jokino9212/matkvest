@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict');
 const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
 const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'v306_idb_migration_shadow.js'),'utf8');
+const authoritySource=require('node:fs').readFileSync(require('node:path').join(__dirname,'v306_idb_shadow_candidate.js'),'utf8');
 const pass=x=>console.log('V306_MIGRATION_PASS '+x);
 const prefix='__mk306_synthetic_source:';
 async function boot(page,address){
@@ -59,5 +60,35 @@ withMatkvestBrowser(async(browser,url)=>{
   }));
   assert.equal(await a.evaluate(()=>mk306SyntheticMigration.read(db,'stage1').then(()=>false,e=>e.code==='CORRUPT_STAGE')),true);
   pass('staged byte corruption detected by manifest digest');
+  // Import actual synthetic authority checkpoint as evidence only.
+  for(const p of [a,b])await p.addScriptTag({content:authoritySource});
+  const checkpoint=await a.evaluate(async()=>{
+    window.authorityDb=await mk306SyntheticIdb.open();
+    await mk306SyntheticIdb.seed(authorityDb,{synthetic:true,sourceRevision:'recovery_fixture',profiles:[{profileId:'student_import',coins:90,xp:4}]});
+    return mk306SyntheticIdb.checkpoint(authorityDb);
+  });
+  const putImport=(p,id,c,options)=>p.evaluate(({id,c,options})=>mk306SyntheticMigration.stageCheckpoint(db,id,c,options).then(value=>({value}),e=>({code:typeof e.code==='string'?e.code:e.name})),{id,c,options});
+  const imported=await Promise.all([putImport(a,'restore1',checkpoint),putImport(b,'restore1',checkpoint)]);
+  assert.equal(imported.filter(x=>x.value&&!x.value.replayed).length,1);
+  assert.equal(imported.filter(x=>x.value?.replayed).length,1);
+  assert(imported.every(x=>x.value.restoreAllowed===false));
+  const exact=await b.evaluate(()=>mk306SyntheticMigration.readCheckpoint(db,'restore1'));
+  assert.deepEqual(exact.checkpoint,checkpoint);
+  assert.equal((await putImport(a,'aborted_import',checkpoint,{abortBeforeCommit:true})).code,'INJECTED_ABORT');
+  assert.equal(await b.evaluate(()=>mk306SyntheticMigration.readCheckpoint(db,'aborted_import').then(()=>null,e=>e.code)),'IMPORT_NOT_FOUND');
+  assert.equal((await putImport(b,'aborted_import',checkpoint)).value.replayed,false);
+  assert.equal((await putImport(a,'bad_digest',{...checkpoint,raw:checkpoint.raw+' '})).code,'CHECKPOINT_DIGEST_MISMATCH');
+  const next=await a.evaluate(async()=>{
+    await mk306SyntheticIdb.apply(authorityDb,{id:'later',profileId:'student_import',expectedEpoch:0,expectedRevision:0,deltaCoins:3,deltaXp:1});
+    return mk306SyntheticIdb.checkpoint(authorityDb);
+  });
+  assert.equal((await putImport(a,'restore1',next)).code,'IMPORT_ID_CONFLICT');
+  assert.equal((await a.evaluate(()=>mk306SyntheticIdb.read(authorityDb,'student_import'))).profile.coins,93);
+  await b.reload();await b.addScriptTag({content:source});await b.addScriptTag({content:authoritySource});
+  await b.evaluate(async()=>{window.db=await mk306SyntheticMigration.open()});
+  assert.deepEqual((await b.evaluate(()=>mk306SyntheticMigration.readCheckpoint(db,'restore1'))).checkpoint,checkpoint);
+  assert.equal(await b.evaluate(()=>typeof mk306SyntheticMigration.activate),'undefined');
+  assert.equal(await b.evaluate(()=>localStorage.getItem('mq4_profiles')),'SENTINEL_REAL_KEY_NOT_READ_OR_CHANGED');
+  pass('checkpoint import immutable concurrent staging abort retry digest and no live mutation');
  }finally{await context.close()}
 }).catch(e=>{console.error(e);process.exitCode=1});
