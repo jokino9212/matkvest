@@ -1,6 +1,27 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
+const {chromium}=require('playwright');
+const {createServer}=require('node:http');
+const {resolve,sep,extname}=require('node:path');
+let prior=true;
+const root=resolve(__dirname,'..'),prefix='/matkvest/';
+const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.css':'text/css'};
+const server=createServer(async(req,res)=>{
+ try{
+  const path=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
+  if(!path.startsWith(prefix))return res.writeHead(404).end();
+  const relative=path.slice(prefix.length)||'index.html',file=resolve(root,relative);
+  if(!file.startsWith(root+sep))return res.writeHead(403).end();
+  const body=prior&&relative==='index.html'?oldHtml:prior&&relative==='sw.js'?oldWorker:await readFile(file);
+  res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':'no-store'}).end(body);
+ }catch(e){res.writeHead(e.code==='ENOENT'?404:500).end()}
+});
+async function withMatkvestBrowser(run){
+ await new Promise((ok,fail)=>{server.once('error',fail);server.listen(0,'127.0.0.1',ok)});
+ try{const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+ try{await run(browser,'http://127.0.0.1:'+server.address().port+prefix)}finally{await browser.close()}}
+ finally{await new Promise(ok=>server.close(ok))}
+}
 const {readFile}=require('node:fs/promises');
 const {execFileSync}=require('node:child_process');
 const oldRef='6eb9b1d12cc49d6c91fe444f531192855022ff3d';
@@ -16,13 +37,7 @@ withMatkvestBrowser(async(browser,url)=>{
  for(const width of [390,1280]){
   const context=await browser.newContext({viewport:{width,height:800},serviceWorkers:'allow',acceptDownloads:true});
   try{
-   let prior=true;
-   // Context routing also handles the worker's network requests, not only page navigation.
-   await context.route(u=>u.pathname===new URL(url).pathname||u.pathname===new URL('index.html',url).pathname||u.pathname===new URL('sw.js',url).pathname,async route=>{
-    if(!prior)return route.continue();
-    const isWorker=new URL(route.request().url()).pathname.endsWith('/sw.js');
-    return route.fulfill({status:200,contentType:isWorker?'application/javascript':'text/html; charset=utf-8',headers:{'Cache-Control':'no-store'},body:isWorker?oldWorker:oldHtml});
-   });
+   prior=true;
    const page=await context.newPage();
    await page.goto(url,{waitUntil:'domcontentloaded'});
    await page.evaluate(()=>navigator.serviceWorker.ready);
