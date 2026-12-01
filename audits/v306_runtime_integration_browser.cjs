@@ -297,6 +297,13 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(wrong.profile.mistakes,(initial.profile.mistakes||0)+1);assert.equal(wrong.profile.activeAttempt.done,0);
   assert.equal(await a.evaluate(()=>checkQuizInput()),null);assert.equal((await status(a)).lastError,'DUPLICATE_ANSWER');
   assert.equal((await read(a,id)).profile.mistakes,wrong.profile.mistakes);
+  const beforeResume=await read(a,id);
+  const resumed=await a.evaluate(d=>mk872RestoreDraft(d),beforeResume.draft);
+  assert.equal(resumed?.resumed,true,JSON.stringify(await status(a)));assert.equal(resumed.attemptId,attempt);
+  assert.deepEqual(await read(a,id),beforeResume);
+  assert.equal(await a.locator('#quizFracWhole').inputValue(),String(Number(correct.quizFracWhole)+10));
+  assert.equal(await a.evaluate(()=>mk306Runtime.resumeOwnedLearning('unknown_attempt')),null);
+  assert.deepEqual(await read(a,id),beforeResume);
   await fill(correct);await a.locator('#quizCheck').click();await a.locator('#quizNext').waitFor();
   const repaired=await read(a,id);assert.equal(repaired.profile.xp,wrong.profile.xp+5);assert.equal(repaired.profile.coins,wrong.profile.coins);
   assert.equal(repaired.profile.activeAttempt.done,1);assert.equal(repaired.profile.activeAttempt.correct,0);

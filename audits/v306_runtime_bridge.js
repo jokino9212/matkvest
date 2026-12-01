@@ -295,6 +295,25 @@
      stats();
    }finally{mk872Restoring=false}
  }
+ async function resumeOwnedLearning(expectedAttemptId){
+   if(!active||learningBusy||pending.size)return null;
+   const owner=selected;
+   learningBusy=true;
+   try{
+     await tail;assertSource();
+     const gate=await api.gate(db);
+     if(gate.phase!=='open'||gate.epoch!==epoch)throw fail('WRITER_FROZEN');
+     const rec=await api.read(db,owner),d=rec.draft,b=d?.values?.block,a=rec.profile.activeAttempt;
+     if(rec.archivedAt!==undefined||!ownedLearning(rec)||!d||d.profileId!==owner||!b||!a||d.attemptId!==expectedAttemptId||a.id!==expectedAttemptId||
+       b.attemptId!==expectedAttemptId||b.key!==LEARNING_KEY||a.done!==b.done||a.correct!==b.correct||!same(a.items,b.items)||!same(a.currentItem,b.currentItem))throw fail('LEARNING_IDENTITY_CONFLICT');
+     if(selected!==owner||pending.size)throw fail('SELECTION_CHANGED');
+     assertSource();cache.set(owner,rec);project(owner);
+     if(!mk872DraftUsable(d))throw fail('INVALID_LEGACY_DRAFT');
+     renderOwnedLearning(d,true);lastError=null;
+     return {attemptId:d.attemptId,revision:rec.revision,resumed:true};
+   }catch(e){lastError=e.code||e.name||String(e);return null}
+   finally{learningBusy=false}
+ }
  async function learningCommand(type,payload,initial=false){
    if(!active||learningBusy)return null;
    const owner=selected;
@@ -507,6 +526,8 @@
    confirmTeacherDeleteFinal=(id,value)=>archiveProfile(id,value);
    claimQuest=claimLearningQuest;
    finishBlock=completeLearningStage;
+   const previousRestoreDraft=mk872RestoreDraft;
+   mk872RestoreDraft=function(d){if(ownedLearning(cache.get(selected)))return resumeOwnedLearning(d?.attemptId);return previousRestoreDraft(d)};
    startG5QuizStage=startLearning;checkQuizInput=checkLearningInput;
    nextQ=advanceLearning;quizAdvanceResolved=advanceLearning;requestQuizSkip=deny;
    buyShopItem=(type,id)=>shopCommand('shop.buy',type,id);
@@ -544,6 +565,8 @@
    if(!id)throw fail('FIXTURE_IDENTITY_MISMATCH');
    if(rawSource()!==initialSource)throw fail('HISTORICAL_SOURCE_CHANGED');
    source=initialSource;active=true;project(id);installGuard();
+   // Resume only from the authoritative draft, never from a legacy snapshot.
+   if(ownedLearning(cache.get(id))){const resumed=await resumeOwnedLearning(cache.get(id).draft?.attemptId);if(!resumed){blocked=true;throw fail('LEARNING_RESUME_FAILED')}}
    return {selected:id,profiles:[...names],epoch};
  }
  // Explicit signed recovery in the synthetic runtime only. The maintenance
@@ -561,6 +584,6 @@
  window.mk306RuntimeActive=()=>active;
  window.mk306RuntimeCaptureDraft=captureDraft;
  window.mk306RuntimeReadDraft=readDraft;
- window.mk306Runtime=Object.freeze({start,showArchivedProfiles,recoverSignedDraft,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
+ window.mk306Runtime=Object.freeze({start,showArchivedProfiles,recoverSignedDraft,resumeOwnedLearning,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
    status:()=>({active,blocked,lastError,legacyAttempts,selected,epoch,lastCommitted:clone(lastCommitted),pending:[...pending.values()].map(clone)})});
 })();
