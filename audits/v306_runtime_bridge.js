@@ -38,6 +38,23 @@
      if(Array.isArray(p.attemptHistory)&&p.attemptHistory.some(r=>String(r.id)===d.attemptId&&r.status==='finished'))throw fail('ATTEMPT_ALREADY_COMPLETED');
      record.draft=clone(d);return {record,result:{attemptId:d.attemptId,updatedAt:d.updatedAt}};
    }
+   if(op.type==='quest.claim'){
+     const {instanceId}=op.payload;
+     if(Object.keys(op.payload).join(',')!=='instanceId'||typeof instanceId!=='string'||!instanceId)throw fail('INVALID_QUEST');
+     normalizeQuestState(p);
+     const qs=p.quests,q=qs.active.find(x=>x.id===instanceId);
+     if(!q||q.status!=='completed'||q.claimed||qs.history.some(x=>x.id===instanceId&&x.claimed))throw fail('QUEST_NOT_CLAIMABLE');
+     const coins=Number(q.reward?.coins||0),xp=Number(q.reward?.xp||0);
+     if(!Number.isSafeInteger(coins)||coins<0||!Number.isSafeInteger(xp)||xp<0)throw fail('INVALID_QUEST_REWARD');
+     q.claimed=true;q.claimedAt=Date.now();p.coins+=coins;p.xp+=xp;
+     questPushRecent(qs,q.templateId);qs.history.unshift({...clone(q),status:'completed',claimed:true});
+     qs.history=qs.history.slice(0,QUEST_HISTORY_LIMIT);qs.active=qs.active.filter(x=>x.id!==instanceId);
+     qs.claimsSinceReset=Number(qs.claimsSinceReset||0)+1;
+     if(qs.claimsSinceReset>=3){qs.claimsSinceReset=0;qs.rerollUsed=false}
+     const template=questTemplate(q.templateId),replacement=generateQuest(p,[q.templateId],template?.slot||null,[template?.family].filter(Boolean));
+     if(replacement)qs.active.push(replacement);
+     ensureProfileIdentity(p,{touch:true});return {record,result:{instanceId,coins,xp,coinsAfter:p.coins,xpAfter:p.xp}};
+   }
    if(op.type.startsWith('shop.')){
      // Supported categories only; stickers/collector achievement and badge
      // toggling remain blocked until their additional lifecycle is integrated.
@@ -150,6 +167,17 @@
        return {...result,presentationPending:true};
      }
    }catch(e){lastError=e.code||e.name||String(e);MK861_CHEST_TRANSACTION_LOCK=false;return null}
+ }
+ async function claimLearningQuest(instanceId){
+   if(!active)return null;const owner=selected;
+   try{
+     if(mk872HasActiveLearning())throw fail('ACTIVE_LESSON');
+     const {promise}=enqueue(owner,'quest.claim',{instanceId}),receipt=await promise;
+     const result={...receipt.result,committed:true,operationId:receipt.operationId};
+     if(selected!==owner||blocked)return {...result,presentationPending:true};
+     try{stats();rewardPop('Квест выполнен: +'+result.coins+' 🪙');openQuests();return result}
+     catch(e){blocked=true;lastError='COMMITTED_RENDER_FAILED';return {...result,presentationPending:true}}
+   }catch(e){lastError=e.code||e.name||String(e);return null}
  }
  async function shopCommand(command,type,id,options={}){
    if(!active)return null;
@@ -268,6 +296,7 @@
    deleteProfileById=deny;
    requestTeacherDelete=showArchiveConfirmation;
    confirmTeacherDeleteFinal=(id,value)=>archiveProfile(id,value);
+   claimQuest=claimLearningQuest;
    buyShopItem=(type,id)=>shopCommand('shop.buy',type,id);
    equipShopItem=(type,id,options)=>shopCommand('shop.equip',type,id,options);
    mk865SellItem=(type,id,rate)=>Number(rate)===0.5?shopCommand('shop.sellChest',type,id):null;

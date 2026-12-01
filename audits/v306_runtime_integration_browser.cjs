@@ -179,6 +179,31 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(await source(owner),legacy);assert.deepEqual(await read(owner,first.selected),original);
   pass('actual teacher archive confirmation, preserved complete profile and receipt, stale tab cannot write');
  }finally{await lifecycle.close()}
+ // A real legacy quest is completed in the fixture, then actual claim UI
+ // callback is routed through IndexedDB. No arbitrary reward delta accepted.
+ const quests=await browser.newContext({serviceWorkers:'block'});
+ try{
+  const a=await boot(quests,address);
+  const fixture=await a.evaluate(async()=>{
+    normalizeQuestState(state);ensureQuestBoard(state,{persist:false});
+    const quest=state.quests.active.find(x=>x.status==='active');
+    if(!quest)throw Error('No actual quest');
+    quest.progress=quest.target;quest.status='completed';quest.completedAt=Date.now();
+    save();await mk305FlushWrites();return {id:quest.id,coins:Number(quest.reward?.coins||0),xp:Number(quest.reward?.xp||0)};
+  });
+  const seeded=await init(a,true),id=seeded.selected,before=await read(a,id),legacy=await source(a);
+  await a.evaluate(()=>openQuests());
+  const reward=await a.evaluate(id=>claimQuest(id),fixture.id);
+  assert.equal(reward?.committed,true);assert.equal(reward.coins,fixture.coins);assert.equal(reward.xp,fixture.xp);
+  const after=await read(a,id);assert.equal(after.profile.coins,before.profile.coins+fixture.coins);
+  assert.equal(after.profile.xp,before.profile.xp+fixture.xp);
+  assert.equal(after.profile.quests.history.filter(x=>x.id===fixture.id&&x.claimed).length,1);
+  assert(!after.profile.quests.active.some(x=>x.id===fixture.id));
+  assert.equal(await a.evaluate(id=>claimQuest(id),fixture.id),null);
+  assert.equal((await status(a)).lastError,'QUEST_NOT_CLAIMABLE');
+  assert.deepEqual(await read(a,id),after);assert.equal(await source(a),legacy);
+  pass('actual quest claim callback reads durable earned reward, updates quest history and balance atomically, rejects repeat');
+ }finally{await quests.close()}
  // Separate context: a renderer fault after commit must not permit a second debit.
  const presentation=await browser.newContext({serviceWorkers:'block'});
  try{

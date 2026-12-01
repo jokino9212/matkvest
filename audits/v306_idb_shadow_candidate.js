@@ -330,7 +330,7 @@
      const op=copy(input);
      if(!op||!validId(op.id)||!validId(op.profileId)||!Number.isSafeInteger(op.expectedEpoch)||op.expectedEpoch<0||
        !Number.isSafeInteger(op.expectedRevision)||op.expectedRevision<0||
-       !['chest.open','draft.capture','shop.buy','shop.equip','shop.sellChest'].includes(op.type))return Promise.reject(fail('INVALID_RUNTIME_COMMAND'));
+       !['chest.open','draft.capture','shop.buy','shop.equip','shop.sellChest','quest.claim'].includes(op.type))return Promise.reject(fail('INVALID_RUNTIME_COMMAND'));
      try{assertJsonLossless(op.payload)}catch(e){return Promise.reject(e)}
      const fingerprint=JSON.stringify([op.profileId,op.expectedEpoch,op.expectedRevision,op.type,op.payload]);
      const key='runtime:'+op.id;
