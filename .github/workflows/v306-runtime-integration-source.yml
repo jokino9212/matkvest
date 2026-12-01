@@ -29,4 +29,8 @@ jobs:
               for i,line in enumerate(s):
                   if needle in line and len(line)<10000:
                       for n in range(max(0,i-2),min(len(s),i+42)):print(f"{n+1}: {s[n][:1800]}")
+          for i,line in enumerate(s):
+              if ("frac_to_mixed" in line or "mixed_to_frac" in line) and any(x in line for x in ["case ", "function ", "if(", "if (", "===","variant"]):
+                  print("V306_FRACTION_VARIANT",i+1)
+                  for n in range(max(0,i-2),min(len(s),i+20)):print(f"{n+1}: {s[n][:2500]}")
           PY
