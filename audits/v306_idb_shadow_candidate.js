@@ -314,5 +314,44 @@
     restoreAllowed:false,activationAllowed:false,automaticMerge:false,
     reason:exact?'IDENTICAL_EVIDENCE_NO_MUTATION':'RECOVERY_RECONCILIATION_REQUIRED'};
  }
- window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply,gate,transition,academic,settings,readSettings,checkpoint,inspectCheckpoint,planRecovery});
+ // The isolated legacy UI binds its reviewed synchronous domain reducer once.
+ // This is a trusted-code boundary, not protection against arbitrary same-origin JS.
+ // No legacy storage calls, rendering, promises or acknowledgement inside the reducer.
+ function bindRuntime(db,reduce){
+   if(typeof reduce!=='function')throw fail('INVALID_RUNTIME_REDUCER');
+   return function command(input,{abortBeforeCommit=false}={}){
+     const op=copy(input);
+     if(!op||!validId(op.id)||!validId(op.profileId)||!Number.isSafeInteger(op.expectedEpoch)||op.expectedEpoch<0||
+       !Number.isSafeInteger(op.expectedRevision)||op.expectedRevision<0||
+       !['chest.open','draft.capture','shop.buy'].includes(op.type))return Promise.reject(fail('INVALID_RUNTIME_COMMAND'));
+     try{assertJsonLossless(op.payload)}catch(e){return Promise.reject(e)}
+     const fingerprint=JSON.stringify([op.profileId,op.expectedEpoch,op.expectedRevision,op.type,op.payload]);
+     const key='runtime:'+op.id;
+     return transact(db,['meta','profiles','receipts'],'readwrite',({get,put,done,abort})=>{
+       get('meta','authority',m=>{
+         checkGate(m);
+         get('receipts',key,old=>{
+           if(old){if(old.fingerprint!==fingerprint)throw fail('IDEMPOTENCY_CONFLICT');done({...old,replayed:true});return}
+           if(m.phase!=='open')throw fail('WRITER_FROZEN');
+           if(m.epoch!==op.expectedEpoch)throw fail('EPOCH_CONFLICT');
+           get('profiles',op.profileId,record=>{
+             if(!record||record.profile?.profileId!==op.profileId||!Number.isSafeInteger(record.revision)||record.revision<0)throw fail('INVALID_PROFILE_RECORD');
+             if(record.revision!==op.expectedRevision)throw fail('REVISION_CONFLICT');
+             if(!Number.isSafeInteger(record.revision+1))throw fail('REVISION_OVERFLOW');
+             const candidate=reduce(copy(record),copy(op));
+             if(!candidate||!candidate.record||!candidate.result||typeof candidate.then==='function')throw fail('INVALID_RUNTIME_RESULT');
+             const next=candidate.record;next.revision=record.revision+1;
+             if(next.profile?.profileId!==op.profileId)throw fail('IDENTITY_CHANGE');
+             checkProfile(next.profile);assertJsonLossless(next);assertJsonLossless(candidate.result);
+             const receipt={fingerprint,operationId:op.id,profileId:op.profileId,revision:next.revision,type:op.type,result:candidate.result};
+             put('profiles',op.profileId,next);put('receipts',key,receipt);
+             if(abortBeforeCommit){abort(fail('INJECTED_ABORT'));return}
+             done({...receipt,replayed:false});
+           });
+         });
+       });
+     });
+   };
+ }
+ window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply,gate,transition,academic,settings,readSettings,checkpoint,inspectCheckpoint,planRecovery,bindRuntime});
 })();
