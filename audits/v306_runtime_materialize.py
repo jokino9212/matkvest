@@ -43,6 +43,15 @@ replace("freshQuiz=function(id){return upgrade(PRE_FRESH(id),rawCourseId(id),act
  }
  throw Error('G8 master replacement exhausted '+raw);
 };""")
+# In the synthetic typed runtime, never return a known in-block duplicate
+# from the legacy bounded fallback. Recent history may be relaxed, not
+# current-block uniqueness. Exhaustion is explicit and leaves the transaction intact.
+replace('if(sig!==mostRecent){registerSignature(sig);candidate._signature=sig;return candidate}', 'if(sig&&!wasUsedInBlock(sig)&&sig!==mostRecent){registerSignature(sig);candidate._signature=sig;return candidate}')
+replace('candidate=generator();sig=signatureFn(candidate);registerSignature(sig);candidate._signature=sig;return candidate;', """for(let i=0;i<Math.max(600,maxTries);i++){
+   candidate=generator();sig=signatureFn(candidate);
+   if(sig&&!wasUsedInBlock(sig)){registerSignature(sig);candidate._signature=sig;return candidate}
+ }
+ throw Error('Unique exercise pool exhausted');""")
 replace("if(attempt)mk872RequestExerciseSkip(host,newTask);","if(attempt)mk872RequestExerciseSkip(host,window.mk306RuntimeActive?.()?window.mk306RuntimeSkipExercise:newTask);")
 replace("if(attempt)mk872RequestExerciseSkip(host,practice);","if(attempt)mk872RequestExerciseSkip(host,window.mk306RuntimeActive?.()?window.mk306RuntimeSkipExercise:practice);")
 replace('feedback.innerHTML=format(reward,item.remediationOutcome);','feedback.innerHTML=item.skipped?skippedQuizFeedback(item.correctAnswerHtml||esc(item.correctAnswer),item.explanation):format(reward,item.remediationOutcome);')
