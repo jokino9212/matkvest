@@ -1,0 +1,103 @@
+/* Isolated synthetic-only IndexedDB authority prototype. NOT loaded by index.html.
+ * No cutover, no legacy writes/deletion, no production data, no silent fallback.
+ * All writers must participate in the same transaction protocol before any integration.
+ */
+(() => {
+ 'use strict';
+ const DB='matkvest-v306-idb-synthetic-audit-v1', V=1;
+ const fail=code=>Object.assign(new Error(code),{code});
+ const validId=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(x);
+ const copy=x=>structuredClone(x);
+ const checkProfile=p=>{
+   if(!p||!validId(p.profileId)||!Number.isSafeInteger(p.coins)||p.coins<0||
+       !Number.isSafeInteger(p.xp)||p.xp<0)throw fail('INVALID_PROFILE');
+   return p;
+ };
+ const validateSeed=seed=>{
+   if(!seed||seed.synthetic!==true||!validId(seed.sourceRevision)||!Array.isArray(seed.profiles)||!seed.profiles.length)throw fail('INVALID_SEED');
+   const ids=new Set();
+   for(const p of seed.profiles){checkProfile(p);if(ids.has(p.profileId))throw fail('DUPLICATE_PROFILE');ids.add(p.profileId)}
+ };
+ function open(){
+   return new Promise((resolve,reject)=>{
+     const req=indexedDB.open(DB,V);let blocked=false;
+     req.onblocked=()=>{blocked=true;reject(fail('OPEN_BLOCKED'))};
+     req.onerror=()=>reject(req.error);
+     req.onupgradeneeded=e=>{
+       if(e.oldVersion!==0){req.transaction.abort();return}
+       for(const store of ['meta','profiles','receipts'])req.result.createObjectStore(store);
+     };
+     req.onsuccess=()=>{
+       const db=req.result;
+       if(blocked){db.close();return}
+       db.onversionchange=()=>db.close();
+       resolve(db);
+     };
+   });
+ }
+ function transact(db,stores,mode,body){
+   return new Promise((resolve,reject)=>{
+     let tx,result,problem;
+     try{tx=db.transaction(stores,mode,mode==='readwrite'?{durability:'strict'}:undefined)}
+     catch(e){reject(e);return}
+     const abort=e=>{problem=e;try{tx.abort()}catch(_){}};
+     const guarded=fn=>event=>{try{fn(event.target.result)}catch(e){abort(e)}};
+     const get=(s,k,fn)=>{const r=tx.objectStore(s).get(k);r.onsuccess=guarded(fn)};
+     const put=(s,k,v)=>tx.objectStore(s).put(v,k);
+     tx.oncomplete=()=>resolve(result);
+     tx.onabort=()=>reject(problem||tx.error||fail('TX_ABORT'));
+     tx.onerror=()=>{}; // request error still bubbles and aborts transaction
+     try{body({get,put,abort,done:x=>{result=x},tx})}catch(e){abort(e)}
+   });
+ }
+ function seed(db,input){
+   const data=copy(input);validateSeed(data);
+   return transact(db,['meta','profiles','receipts'],'readwrite',({get,put,done})=>{
+     get('meta','authority',existing=>{
+       if(existing)throw fail('ALREADY_INITIALIZED');
+       for(const p of data.profiles)put('profiles',p.profileId,{revision:0,profile:p});
+       put('meta','authority',{schema:V,sourceRevision:data.sourceRevision,mode:'synthetic-shadow'});
+       done({initialized:true,count:data.profiles.length});
+     });
+   });
+ }
+ function read(db,id){
+   if(!validId(id))return Promise.reject(fail('INVALID_ID'));
+   return transact(db,['meta','profiles'],'readonly',({get,done})=>{
+     get('meta','authority',m=>{
+       if(m?.schema!==V||m.mode!=='synthetic-shadow')throw fail('NOT_INITIALIZED');
+       get('profiles',id,record=>{if(!record)throw fail('UNKNOWN_PROFILE');checkProfile(record.profile);done(record)});
+     });
+   });
+ }
+ // Exact request replay is allowed; the same ID with different content is denied.
+ // No receipt pruning: removing receipts without a verified replay fence is unsafe.
+ function apply(db,input,{abortBeforeCommit=false}={}){
+   const op=copy(input);
+   if(!op||!validId(op.id)||!validId(op.profileId)||!Number.isSafeInteger(op.expectedRevision)||op.expectedRevision<0||
+       !Number.isSafeInteger(op.deltaCoins)||!Number.isSafeInteger(op.deltaXp))return Promise.reject(fail('INVALID_OPERATION'));
+   const fingerprint=JSON.stringify([op.profileId,op.expectedRevision,op.deltaCoins,op.deltaXp]);
+   return transact(db,['meta','profiles','receipts'],'readwrite',({get,put,done,abort})=>{
+     get('meta','authority',m=>{
+       if(m?.schema!==V||m.mode!=='synthetic-shadow')throw fail('NOT_INITIALIZED');
+       get('receipts',op.id,receipt=>{
+         if(receipt){if(receipt.fingerprint!==fingerprint)throw fail('IDEMPOTENCY_CONFLICT');done({...receipt,replayed:true});return}
+         get('profiles',op.profileId,record=>{
+           if(!record)throw fail('UNKNOWN_PROFILE');
+           if(record.revision!==op.expectedRevision)throw fail('REVISION_CONFLICT');
+           if(!Number.isSafeInteger(record.revision+1))throw fail('REVISION_OVERFLOW');
+           const next=copy(record.profile);
+           next.coins+=op.deltaCoins;next.xp+=op.deltaXp;checkProfile(next);
+           const revision=record.revision+1;
+           const receipt={fingerprint,operationId:op.id,profileId:op.profileId,revision,coins:next.coins,xp:next.xp};
+           put('profiles',op.profileId,{revision,profile:next});
+           put('receipts',op.id,receipt);
+           if(abortBeforeCommit){abort(fail('INJECTED_ABORT'));return}
+           done({...receipt,replayed:false});
+         });
+       });
+     });
+   });
+ }
+ window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply});
+})();
