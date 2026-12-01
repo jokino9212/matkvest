@@ -21,6 +21,28 @@ replace('if(!state||typeof state!=="object")return false;normalizeQuestState(sta
 replace("function mk872ReadDraft(id=mk872ProfileId()){","function mk872ReadDraft(id=mk872ProfileId()){\n  if(window.mk306RuntimeActive?.())return window.mk306RuntimeReadDraft(id);")
 replace("function mk872DeleteDraft(id=mk872ProfileId()){","function mk872DeleteDraft(id=mk872ProfileId()){if(window.mk306RuntimeActive?.())return false;")
 replace("const draftRaw=JSON.stringify(d),rescueKey=JSON.stringify([profileId,d.attemptId]);","if(window.mk306RuntimeActive?.())return window.mk306RuntimeCaptureDraft(d);\n   const draftRaw=JSON.stringify(d),rescueKey=JSON.stringify([profileId,d.attemptId]);")
+# The late master upgrade replaces a generated question after the older
+# planner registers its signature. Reconcile only that known boundary.
+replace("  v.__mk14master=true;\n  return v;", """  v.__mk14master=true;
+  v.sig=JSON.stringify(['g8',raw,'mk14master',v.templateId,normalizePromptForCompare(v.text),correctChoicePlain(v)]);
+  return v;""")
+replace("freshQuiz=function(id){return upgrade(PRE_FRESH(id),rawCourseId(id),activeDifficulty());};", """freshQuiz=function(id){
+ const b=blockSession,raw=rawCourseId(id),stage=activeDifficulty();
+ if(!b||b.kind!=='g8quiz'||stage!==2)return upgrade(PRE_FRESH(id),raw,stage);
+ const used=b.usedSignatures.slice(),history=historyList().slice();
+ const original=PRE_FRESH(id);
+ let result=upgrade(original,raw,stage);
+ if(result===original)return result;
+ b.usedSignatures.splice(0,b.usedSignatures.length,...used);
+ const list=historyList();list.splice(0,list.length,...history);
+ for(let i=0;i<120;i++){
+  if(result.sig&&!used.includes(result.sig)){
+   registerSignature(result.sig);result._signature=result.sig;return result;
+  }
+  result=upgrade(original,raw,stage);
+ }
+ throw Error('G8 master replacement exhausted '+raw);
+};""")
 replace("</body></html>",'<script src="audits/v306_idb_shadow_candidate.js"></script>\n<script src="audits/v306_question_codec.js"></script>\n<script src="audits/v306_runtime_bridge.js"></script>\n</body></html>')
 p.write_bytes(s.encode("utf-8"))
 print("V306_ISOLATED_RUNTIME_SHA256",hashlib.sha256(p.read_bytes()).hexdigest())

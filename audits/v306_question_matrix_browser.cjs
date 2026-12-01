@@ -122,6 +122,7 @@ withMatkvestBrowser(async(browser,url)=>{
               const before=new Set(blockSession.usedSignatures);
               const generated=freshQuiz(key),{question,mode}=codec.encodeGeneratedQuestion(generated);
               if(!question._signature||before.has(question._signature))throw Error('Missing or repeated in-block signature');
+              if(question.__mk14master&&(question.sig!==question._signature||!blockSession.usedSignatures.includes(question.sig)))throw Error('Master replacement signature not registered');
               if(JSON.stringify(question)!==JSON.stringify(generated))throw Error('Wire mismatch');
               blockSession.items.push({prompt:quizAttemptPrompt(question),questionSignature:question.sig||question._signature,sourceTopicId:question.sourceTopicId||raw,finalCorrect:true,firstTry:true});
               blockSession.correct++;seq.encoded++;seq.modes[mode]=(seq.modes[mode]||0)+1;
@@ -135,6 +136,13 @@ withMatkvestBrowser(async(browser,url)=>{
       }
       for(const bad of ['__unknown_v306__','g'+(grade===8?1:grade+1)+':numbers'])if(mk306Runtime.ordinaryTopicSpec(grade,bad))seq.admissionFailures.push({grade,bad,reason:'invalid id admitted'});
     }
+    const q0=report.attempted,e0=report.encoded;
+    const z0=mk306GeometryZeroCounts().quadratic;
+    for(const id of ['quadratic_discriminant_formula','quadratic_roots_cases','vieta_theorem'])
+      for(let stage=0;stage<3;stage++)for(let pos=0;pos<STAGES[stage].count;pos++)for(let repeat=0;repeat<32;repeat++){
+        seed=(seed0+Math.imul(8000+stage*100+pos,2654435761)+repeat)>>>0;sample(8,id,stage,pos,repeat,false);
+      }
+    report.quadratic={attempted:report.attempted-q0,encoded:report.encoded-e0,projectedZeros:mk306GeometryZeroCounts().quadratic-z0};
    }finally{Math.random=oldRandom;blockSession=oldBlock;qid=oldQid;state=oldState}
    return report;
   });
@@ -147,6 +155,9 @@ withMatkvestBrowser(async(browser,url)=>{
   console.log('V306_STAGE2_GEOMETRY_MATRIX',JSON.stringify(report.geometry));
   assert.equal(report.geometry.encoded,report.geometry.attempted,JSON.stringify(report.failures));
   assert(report.geometry.projectedZeros.vectors>0,'Historical G6 signed-zero defect not exercised');
+  console.log('V306_STAGE2_QUADRATIC_MATRIX',JSON.stringify(report.quadratic));
+  assert.equal(report.quadratic.encoded,report.quadratic.attempted,JSON.stringify(report.failures));
+  assert(report.quadratic.projectedZeros>0,'Quadratic signed-zero regression not exercised');
   assert.equal(report.encoded,report.attempted,JSON.stringify(report.failures));
   console.log('V306_STAGE2_SEQUENTIAL_CATALOG',JSON.stringify(report.sequential));
   assert.equal(report.sequential.admissionFailures.length,0,JSON.stringify(report.sequential.admissionFailures));

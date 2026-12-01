@@ -8,9 +8,9 @@
     new URLSearchParams(location.search).get('mk306_runtime')!=='synthetic'||
     sessionStorage.getItem('mk306_runtime_fixture')!=='synthetic')return;
  // A mathematical zero has no direction in a Cartesian vector or line
- // coefficient. Project only these two known generated model families, before
+ // coefficient. Project only these known generated model families, before
  // the lossless question codec. Do not repair arbitrary stored values.
- const geometryZeroCounts={vectors:0,lines:0};
+ const geometryZeroCounts={vectors:0,lines:0,quadratic:0};
  function mathematicalZero(obj,key,family){
    if(!obj||Object.getPrototypeOf(obj)!==Object.prototype)return;
    const descriptor=Object.getOwnPropertyDescriptor(obj,key);
@@ -26,6 +26,9 @@
    if(id==='g8:linear_system_graphical'){
      const model=question?.audit?.model;
      for(const line of [model?.e1,model?.e2])for(const coefficient of ['a','b','c'])mathematicalZero(line,coefficient,'lines');
+   }
+   if(['g8:quadratic_discriminant_formula','g8:quadratic_roots_cases','g8:vieta_theorem'].includes(id)&&question?.audit?.type==='g8Alg8'){
+     mathematicalZero(question.audit.model,'b','quadratic');
    }
    return question;
  }
