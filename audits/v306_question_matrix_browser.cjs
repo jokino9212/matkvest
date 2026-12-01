@@ -99,6 +99,42 @@ withMatkvestBrowser(async(browser,url)=>{
     report.geometry.attempted=report.attempted-before.attempted;
     report.geometry.encoded=report.encoded-before.encoded;
     report.geometry.projectedZeros=mk306GeometryZeroCounts();
+    // Independently enumerate admission and every position of the actual
+    // freshQuiz path in sequence. Unlike the prior sample, preserve each
+    // stage's signature history and generated prompts. This is a generator
+    // census, not an end-to-end attempt/transaction or independent math proof.
+    const seq=report.sequential={topics:0,stages:0,attempted:0,encoded:0,admissionFailures:[],failures:{},renderers:{},modes:{},excluded:[]};
+    for(const grade of [1,2,3,4,5,6,7,8]){
+      const catalog=grade===4?TOPICS:window['g'+grade+'AllTopics']();
+      for(const row of catalog){
+        const raw=rawCourseId(row.id),key=grade===4?raw:'g'+grade+':'+raw,kind=grade===4?'quiz':'g'+grade+'quiz';
+        const expected=row.implemented!==false&&row.status!=='pending'&&row.rendererType!=='pending'&&!(grade===3&&g3WrittenMode(raw))&&!(grade===4&&['column','table'].includes(raw))&&!(grade===5&&raw==='fraction_mix');
+        const spec=mk306Runtime.ordinaryTopicSpec(grade,key);
+        if(Boolean(spec)!==expected||spec&&(spec.grade!==grade||spec.topicId!==raw||spec.key!==key||spec.kind!==kind))seq.admissionFailures.push({grade,id:row.id,renderer:row.rendererType||null,expected,spec});
+        if(!expected){seq.excluded.push({grade,id:row.id});continue}
+        seq.topics++;const renderer=row.rendererType||'default';seq.renderers[renderer]=(seq.renderers[renderer]||0)+1;
+        for(let stage=0;stage<3;stage++){
+          seq.stages++;state=structuredClone(oldState);qid=key;
+          blockSession={grade,topicId:raw,key,kind,stageIndex:stage,total:STAGES[stage].count,done:0,correct:0,usedSignatures:[],items:[],finished:false};
+          for(let pos=0;pos<blockSession.total;pos++){
+            blockSession.done=pos;seq.attempted++;
+            try{
+              const before=new Set(blockSession.usedSignatures);
+              const generated=freshQuiz(key),{question,mode}=codec.encodeGeneratedQuestion(generated);
+              if(!question._signature||before.has(question._signature))throw Error('Missing or repeated in-block signature');
+              if(JSON.stringify(question)!==JSON.stringify(generated))throw Error('Wire mismatch');
+              blockSession.items.push({prompt:quizAttemptPrompt(question),questionSignature:question.sig||question._signature,sourceTopicId:question.sourceTopicId||raw,finalCorrect:true,firstTry:true});
+              blockSession.correct++;seq.encoded++;seq.modes[mode]=(seq.modes[mode]||0)+1;
+            }catch(e){
+              const label=(e.code||e.name||'Error')+':'+(e.path||String(e.message).slice(0,120))+(e.reason?':'+e.reason:'');
+              const bucket=seq.failures[label]||(seq.failures[label]={count:0,examples:[]});bucket.count++;
+              if(bucket.examples.length<8)bucket.examples.push({grade,id:row.id,stage,pos,renderer,error:String(e)});
+            }
+          }
+        }
+      }
+      for(const bad of ['__unknown_v306__','g'+(grade===8?1:grade+1)+':numbers'])if(mk306Runtime.ordinaryTopicSpec(grade,bad))seq.admissionFailures.push({grade,bad,reason:'invalid id admitted'});
+    }
    }finally{Math.random=oldRandom;blockSession=oldBlock;qid=oldQid;state=oldState}
    return report;
   });
@@ -112,5 +148,8 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(report.geometry.encoded,report.geometry.attempted,JSON.stringify(report.failures));
   assert(report.geometry.projectedZeros.vectors>0,'Historical G6 signed-zero defect not exercised');
   assert.equal(report.encoded,report.attempted,JSON.stringify(report.failures));
+  console.log('V306_STAGE2_SEQUENTIAL_CATALOG',JSON.stringify(report.sequential));
+  assert.equal(report.sequential.admissionFailures.length,0,JSON.stringify(report.sequential.admissionFailures));
+  assert.equal(report.sequential.encoded,report.sequential.attempted,JSON.stringify(report.sequential.failures));
  }finally{await ctx.close()}
 }).catch(e=>{console.error(e);process.exitCode=1});

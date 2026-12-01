@@ -68,7 +68,11 @@
    const rows=ordinaryCatalogs[grade]().filter(t=>rawCourseId(t.id)===raw);
    if(rows.length!==1)return null;
    const t=rows[0];
-   if(t.implemented===false||t.status==='pending'||t.rendererType&&t.rendererType!=='quiz'||grade===3&&g3WrittenMode(raw)||grade===4&&['column','table'].includes(raw))return null;
+   // In the actual legacy entry points G1/G2/G6/G7/G8, every ready
+   // catalog row is opened by startG*QuizStage -> openG*Quiz. rendererType
+   // labels describe the visual within that quiz, not a separate writer.
+   // G3 dispatches written arithmetic explicitly; G4 has separate column/table.
+   if(t.implemented===false||t.status==='pending'||t.rendererType==='pending'||grade===3&&g3WrittenMode(raw)||grade===4&&['column','table'].includes(raw)||grade===5&&raw==='fraction_mix')return null;
    return {grade,topicId:raw,key,kind};
  }
  const knownLearning=b=>{const t=b&&topicSpec(b.grade,b.topicId);return !!t&&t.key===b.key&&t.kind===b.kind};
@@ -414,7 +418,8 @@
  }
  function startLearning(grade,topic,stageIndex){
    const spec=topicSpec(grade,topic);
-   if(!spec||trainingPlanRunContext||mk872HasActiveLearning())return null;
+   if(!spec){lastError='ORDINARY_TOPIC_NOT_ALLOWED';return null}
+   if(trainingPlanRunContext||mk872HasActiveLearning()){lastError='ACTIVE_OR_SPECIAL_LEARNING';return null}
    return learningCommand('learning.start',{grade,topic:spec.topicId,stageIndex,attemptId:newAttemptId()},true);
  }
  function checkLearningInput(){
@@ -693,6 +698,6 @@
  window.mk306RuntimeActive=()=>active;
  window.mk306RuntimeCaptureDraft=captureDraft;
  window.mk306RuntimeReadDraft=readDraft;
- window.mk306Runtime=Object.freeze({start,showArchivedProfiles,recoverSignedDraft,resumeOwnedLearning,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
+ window.mk306Runtime=Object.freeze({start,showArchivedProfiles,recoverSignedDraft,resumeOwnedLearning,ordinaryTopicSpec:topicSpec,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
    status:()=>({active,blocked,lastError,legacyAttempts,selected,epoch,lastCommitted:clone(lastCommitted),pending:[...pending.values()].map(clone)})});
 })();

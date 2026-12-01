@@ -456,7 +456,18 @@ withMatkvestBrowser(async(browser,url)=>{
  pass('ordinary G5 remainder, brackets and simplification actual UI via common transaction lifecycle');
  // Cross-grade representative actual UI: each ordinary catalog uses the same
  // typed start/check/next/complete path, including real skip confirmation.
- for(const [grade,topic] of [[1,'numbers_1_9'],[2,'numbers_100'],[3,'time'],[4,'numbers'],[6,'parallel_perpendicular'],[7,'linear_equation_one_variable'],[8,'linear_system_graphical']]){
+ const crossGradeCases=[[1,'numbers_1_9'],[2,'numbers_100'],[3,'time'],[4,'numbers'],[6,'parallel_perpendicular'],[7,'linear_equation_one_variable'],[8,'linear_system_graphical']];
+ const catalogProbe=await browser.newContext({serviceWorkers:'block'});
+ try{
+  const p=await boot(catalogProbe,address);
+  const representatives=await p.evaluate(()=>{
+   const seen=new Set(['coordinate-svg']);
+   return g8AllTopics().filter(t=>t.implemented!==false&&t.rendererType!=='pending'&&!seen.has(t.rendererType)&&seen.add(t.rendererType)).map(t=>[8,rawCourseId(t.id)]);
+  });
+  for(const entry of representatives)if(!crossGradeCases.some(x=>x[0]===entry[0]&&x[1]===entry[1]))crossGradeCases.push(entry);
+ }finally{await catalogProbe.close()}
+ const crossGradeFailures=[];
+ for(const [grade,topic] of crossGradeCases){
   const ctx=await browser.newContext({serviceWorkers:'block'});
   try{
    const a=await boot(ctx,address),seeded=await init(a,true),id=seeded.selected;
@@ -466,7 +477,7 @@ withMatkvestBrowser(async(browser,url)=>{
     const f={1:startG1QuizStage,2:startG2QuizStage,3:startG3QuizStage,4:startQuizStage,5:startG5QuizStage,6:startG6QuizStage,7:startG7QuizStage,8:startG8QuizStage}[grade];
     return f(grade===4||grade===5?topic:'g'+grade+':'+topic,0);
    },{grade,topic});
-   assert.equal(started?.committed,true,JSON.stringify({grade,topic,status:await status(a)}));
+   assert.equal(started?.committed,true,JSON.stringify({grade,topic,status:await status(a),spec:await a.evaluate(({grade,topic})=>mk306Runtime.ordinaryTopicSpec(grade,topic),{grade,topic})}));
    const total=(await read(a,id)).profile.activeAttempt.total,modes=new Set(),signatures=new Set();
    let skipped=0;
    for(let pos=0;pos<total;pos++){
@@ -529,9 +540,11 @@ withMatkvestBrowser(async(browser,url)=>{
    assert.equal(completed.profile.attemptHistory.filter(r=>r.id===started.attemptId).length,1);
    assert.deepEqual(await read(a,other),untouched);assert.equal(await source(a),legacy);
    console.log('V306_STAGE2_GRADE_PASS',JSON.stringify({grade,topic,total,skipped,modes:[...modes]}));
-  }finally{await ctx.close()}
+  }catch(e){const detail={grade,topic,error:String(e),stack:String(e.stack).slice(0,1400)};crossGradeFailures.push(detail);console.log('V306_STAGE2_GRADE_FAIL',JSON.stringify(detail))}
+  finally{await ctx.close()}
  }
- pass('ordinary quiz catalog entry points grades 1–8 and confirmed transactional skip');
+ if(!crossGradeFailures.length)pass('ordinary quiz catalog entry points grades 1–8, visual renderer representatives and confirmed transactional skip');
+ else console.log('V306_STAGE2_GRADE_FAILURES',JSON.stringify(crossGradeFailures));
  // Separate context: a renderer fault after commit must not permit a second debit.
  const presentation=await browser.newContext({serviceWorkers:'block'});
  try{
@@ -614,4 +627,5 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.deepEqual(await read(a,id),after);assert.equal(await source(a),legacy);
   pass('externally signed frozen draft recovery only, exact legacy codec, invalid signature/fence/revision/expiry rejected, atomic abort and replay');
  }finally{await recovery.close()}
+ assert.equal(crossGradeFailures.length,0,JSON.stringify(crossGradeFailures));
 }).catch(e=>{console.error(e);process.exitCode=1});
