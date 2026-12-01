@@ -1,0 +1,47 @@
+name: v306 native archive evidence and indirect writer review
+on:
+  push:
+    branches: [fix/v306-localstorage-quota]
+    paths:
+      - .github/workflows/v306-legacy-evidence-acceptance.yml
+      - audits/v306_archive_evidence_browser.cjs
+      - audits/v306_indirect_writer_index.py
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-localstorage-quota'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify unchanged runtime and index source candidates
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD:index.html)" = "$(git rev-parse 6eb9b1d12cc49d6c91fe444f531192855022ff3d:index.html)"
+          test "$(git rev-parse HEAD:sw.js)" = "$(git rev-parse 6eb9b1d12cc49d6c91fe444f531192855022ff3d:sw.js)"
+          python3 audits/v306_writer_census.py
+          python3 audits/v306_indirect_writer_index.py
+          npm ci
+          npm install --no-save --no-package-lock playwright@1.56.1
+      - name: Actual archive refund durable evidence and replay
+        run: node audits/v306_archive_evidence_browser.cjs
+      - name: Existing native academic draft and profile isolation regression
+        if: ${{ !cancelled() }}
+        run: |
+          node audits/stage22_answer_drafts_browser.cjs
+          node audits/stage25_profile_isolation_browser.cjs
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: v306-synthetic-legacy-evidence-not-for-migration
+          path: |
+            v306-indirect-writer-index.json
+            v306-writer-census.json
+            v306-synthetic-archive-evidence.json
+          if-no-files-found: error
