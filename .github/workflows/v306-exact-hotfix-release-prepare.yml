@@ -1,0 +1,61 @@
+name: v306 authorized exact hotfix release preparation
+on:
+  push:
+    branches: [fix/v306-localstorage-quota]
+    paths:
+      - .github/workflows/v306-exact-hotfix-release-prepare.yml
+permissions:
+  contents: write
+  actions: read
+jobs:
+  prepare:
+    if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-localstorage-quota'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6eb9b1d12cc49d6c91fe444f531192855022ff3d
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Verify accepted artifact and prepare exact two-file release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=6eb9b1d12cc49d6c91fe444f531192855022ff3d
+          release=release/v306-quota-hotfix-20261201
+          test "$(git rev-parse HEAD)" = "$base"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$base"
+          test "$(git ls-remote origin refs/heads/$release | cut -f1)" = "$base"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46669928561" --jq '.conclusion' | grep -Fx success
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15499867037" --jq '.digest' | grep -Fx 'sha256:eb731d913196c9885d5f50a6f3e08790edbc0c0ce0266e439b7b4049f64001e2'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15499867037/zip" > "$RUNNER_TEMP/accepted.zip"
+          echo "eb731d913196c9885d5f50a6f3e08790edbc0c0ce0266e439b7b4049f64001e2  $RUNNER_TEMP/accepted.zip" | sha256sum --check
+          python3 - <<'PY'
+          import zipfile,hashlib,os
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ["RUNNER_TEMP"])/"accepted.zip") as z:
+              assert sorted(z.namelist())==["index.html","sw.js"]
+              assert z.testzip() is None
+              for name,want in {"index.html":"3e21deaf9f0aa6b4ba926e4dbdd8b7d04075f2992b4db81dbd37d0e0b7b28f2d","sw.js":"26dd313b7c418895bebef2d1080606f79d122f873f614891645300a88dc6387f"}.items():
+                  data=z.read(name)
+                  assert hashlib.sha256(data).hexdigest()==want
+                  if name=="index.html":
+                      assert b"mk306RuntimeActive" not in data and b"mk306SyntheticIdb" not in data
+                  Path(name).write_bytes(data)
+          PY
+          python3 audits/g7_stage12_sync_pwa.py --check
+          git add -- index.html sw.js
+          test "$(git diff --cached --name-only)" = "$(printf 'index.html\nsw.js')"
+          test "$(git rev-parse :index.html)" = fbc0f38c2ae4a094a09d3685e964b8212515f20c
+          test "$(git rev-parse :sw.js)" = 01297924a19bd401da82c3f15488778a8b9c14e0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "fix(v306): verified quota rescue and draft preservation hotfix"
+          test "$(git rev-parse HEAD^)" = "$base"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$base"
+          git push origin HEAD:refs/heads/$release
+          echo "V306_EXACT_RELEASE_COMMIT $(git rev-parse HEAD)"
+          echo "Only release ref advanced; Main will be updated by authorized fast-forward separately."
