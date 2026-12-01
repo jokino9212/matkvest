@@ -12,7 +12,7 @@ jobs:
   verify:
     if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-localstorage-quota'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 35
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
     steps:
@@ -21,6 +21,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Materialize separate follow-up over exact accepted hotfix
+        id: materialize
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           test "$(git rev-parse HEAD:index.html)" = "$(git rev-parse 6eb9b1d12cc49d6c91fe444f531192855022ff3d:index.html)"
@@ -35,6 +36,129 @@ jobs:
           npm install --no-save --no-package-lock playwright@1.56.1
       - name: Native draft failure, actual downloads and read-only archive
         run: node audits/v306_rescue_followup_browser.cjs
+      - name: Native quota and authority fault acceptance (synthetic profiles only)
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
+        shell: bash
+        run: |
+          cat > audits/v306_quota_acceptance_generated.cjs <<'JS'
+          'use strict';
+          const assert = require('node:assert/strict');
+          const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
+          async function fresh(browser,url,run){
+            const ctx=await browser.newContext({serviceWorkers:'block',acceptDownloads:true});
+            try{
+              const page=await ctx.newPage();
+              await page.goto(url,{waitUntil:'domcontentloaded'});
+              await page.waitForFunction(()=>typeof mk306WriteAuthorityWithQuotaFallback==='function'&&mk854HistoryReady);
+              await page.evaluate(async()=>{state.xp=612;state.coins=248;save();await mk305FlushWrites()});
+              await run(page,ctx);
+            }finally{await ctx.close()}
+          }
+          withMatkvestBrowser(async(browser,url)=>{
+            await fresh(browser,url,async page=>{
+              const r=await page.evaluate(()=>{
+                const key='mq4_v305_authority', old=JSON.parse(localStorage.getItem(key));
+                const draft=structuredClone(old);
+                draft.history=[{revision:crypto.randomUUID(),profiles:structuredClone(old.profiles)}];
+                const p=Object.values(draft.history[0].profiles)[0];
+                p.__syntheticQuotaPadding='x'.repeat(500000);
+                let nativeQuota=false;
+                for(let i=0;i<10000;i++){
+                  try{localStorage.setItem('__quota_test_'+i,'x'.repeat(65536))}
+                  catch(e){if(e.name!=='QuotaExceededError')throw e;nativeQuota=true;break}
+                }
+                let oversizedRejected=false;
+                try{localStorage.setItem(key,JSON.stringify(draft))}
+                catch(e){if(e.name!=='QuotaExceededError')throw e;oversizedRejected=true}
+                const preservedBefore=JSON.stringify(JSON.parse(localStorage.getItem(key)).profiles)===JSON.stringify(old.profiles);
+                mk306WriteAuthorityWithQuotaFallback(draft);
+                const after=JSON.parse(localStorage.getItem(key));
+                return {nativeQuota,oversizedRejected,preservedBefore,trimmed:after.history.length===0,
+                  sameProfiles:JSON.stringify(after.profiles)===JSON.stringify(old.profiles),
+                  sameConsumed:JSON.stringify(after.consumed)===JSON.stringify(old.consumed)};
+              });
+              assert.deepEqual(r,{nativeQuota:true,oversizedRejected:true,preservedBefore:true,trimmed:true,sameProfiles:true,sameConsumed:true});
+              console.log('PASS real Chromium quota, only draft history evicted',r);
+            });
+            await fresh(browser,url,async page=>{
+              const r=await page.evaluate(async()=>{
+                const key='mq4_v305_authority';
+                const before=localStorage.getItem(key), projection=localStorage.getItem('mq4_profiles');
+                const original=Storage.prototype.setItem;
+                Storage.prototype.setItem=function(k,v){
+                  if(String(k)===key)throw new DOMException('synthetic authority failure','QuotaExceededError');
+                  return original.call(this,k,v);
+                };
+                let failed,after,afterProjection,rescue,backup;
+                try{
+                  state.coins+=1;save();failed=await mk305FlushWrites();
+                  after=localStorage.getItem(key);afterProjection=localStorage.getItem('mq4_profiles');
+                  rescue=!!document.getElementById('mk306-quota-rescue');
+                  backup=mk306QuotaRescueData();
+                }finally{Storage.prototype.setItem=original}
+                const pending=Object.keys(localStorage).filter(k=>k.startsWith('mq4_v305_pending:')).length;
+                save();const recovered=await mk305FlushWrites();
+                const coins=JSON.parse(localStorage.getItem(key)).profiles[currentProfile].coins;
+                return {failed,retained:before===after,projectionRetained:projection===afterProjection,rescue,
+                  exportFormat:backup.format,exportedCoins:backup.volatileState.coins,
+                  pending,recovered,coins};
+              });
+              assert.equal(r.failed,false);
+              assert.equal(r.retained,true);
+              assert.equal(r.projectionRetained,true);
+              assert.equal(r.rescue,true);
+              assert.equal(r.exportFormat,'matkvest_quota_rescue_v1');
+              assert.equal(r.exportedCoins,249);
+              assert(r.pending>0);
+              assert.equal(r.recovered,true);
+              assert.equal(r.coins,249);
+              await page.reload({waitUntil:'domcontentloaded'});
+              assert.equal(await page.evaluate(()=>state.coins),249);
+              console.log('PASS authority failure, rescue payload and exactly-once retry',r);
+            });
+            await fresh(browser,url,async page=>{
+              const r=await page.evaluate(()=>{
+                const key='mq4_v305_authority';
+                const before=localStorage.getItem(key);
+                const doc=JSON.parse(before);
+                const original=Storage.prototype.setItem;
+                let calls=0,threw=false;
+                Storage.prototype.setItem=function(k,v){
+                  if(String(k)===key){calls++;throw new DOMException('denied','SecurityError')}
+                  return original.call(this,k,v);
+                };
+                try{mk306WriteAuthorityWithQuotaFallback(doc)}catch(e){threw=e.name==='SecurityError'}
+                finally{Storage.prototype.setItem=original}
+                return {calls,threw,preserved:localStorage.getItem(key)===before};
+              });
+              assert.deepEqual(r,{calls:1,threw:true,preserved:true});
+              console.log('PASS non-quota error fails closed',r);
+            });
+          }).catch(e=>{console.error(e);process.exitCode=1});
+          JS
+          node audits/v306_quota_acceptance_generated.cjs
+      - name: Existing legacy migration and quota regression
+        run: node audits/stage26_quota_legacy_browser.cjs
+      - name: Existing multi-tab reward and legacy serialization regression
+        run: |
+          node audits/v305_serialization_hardening_browser.cjs
+          node audits/v305_serialization_legacy_browser.cjs
+      - name: Existing reward rendering and item categories
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
+        run: node audits/v306_chest_item_types_browser.cjs
+      - name: Actual old runtime to hotfix PWA upgrade, offline export and existing IndexedDB schema
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
+        run: node audits/v306_quota_pwa_upgrade_browser.cjs
+      - name: Corrupt storage and verified backup recovery
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
+        run: |
+          node audits/stage26_corrupt_storage_browser.cjs
+          node audits/stage26_verified_recovery_browser.cjs
+      - name: Existing academic draft and profile isolation regression
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
+        run: |
+          node audits/stage22_answer_drafts_browser.cjs
+          node audits/stage25_profile_isolation_browser.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: v306-rescue-followup-candidate-not-for-deploy
