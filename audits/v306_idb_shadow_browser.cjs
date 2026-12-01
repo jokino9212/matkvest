@@ -9,7 +9,7 @@ async function boot(page,url){
  await page.addScriptTag({content:source});
  await page.evaluate(async()=>{window.db=await mk306SyntheticIdb.open()});
 }
-const apply=(page,op,options)=>page.evaluate(({op,options})=>mk306SyntheticIdb.apply(db,op,options).then(value=>({value}),error=>({code:error.code||error.name})),{op,options});
+const apply=(page,op,options)=>page.evaluate(({op,options})=>mk306SyntheticIdb.apply(db,op,options).then(value=>({value}),error=>({code:typeof error.code==='string'?error.code:error.name})),{op,options});
 const read=(page,id)=>page.evaluate(id=>mk306SyntheticIdb.read(db,id),id);
 withMatkvestBrowser(async(browser,url)=>{
  const context=await browser.newContext({serviceWorkers:'block'});
@@ -22,7 +22,7 @@ withMatkvestBrowser(async(browser,url)=>{
    {profileId:'student_a',coins:1000,xp:500,history:['retain'],inventory:['pet_a']},
    {profileId:'student_b',coins:200,xp:20,history:['other']}
   ]};
-  const seed=p=>p.evaluate(s=>mk306SyntheticIdb.seed(db,s).then(value=>({value}),error=>({code:error.code||error.name})),data);
+  const seed=p=>p.evaluate(s=>mk306SyntheticIdb.seed(db,s).then(value=>({value}),error=>({code:typeof error.code==='string'?error.code:error.name})),data);
   const seeds=await Promise.all([seed(a),seed(b)]);
   assert.equal(seeds.filter(x=>x.value?.initialized).length,1);assert.equal(seeds.filter(x=>x.code==='ALREADY_INITIALIZED').length,1);
   pass('concurrent seed single initialization');
