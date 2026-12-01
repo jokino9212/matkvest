@@ -64,10 +64,18 @@ withMatkvestBrowser(async(browser,url)=>{
     try{worker.postMessage({type:'MK306_QUOTA_BUILD'},[channel.port2])}catch(e){clearTimeout(timer);channel.port1.close();resolve(false)}
    }),freshHash,{timeout:60000,polling:500});
    console.log('V306_PWA_CONTROLLER_MATCH',width,freshHash);
-   const response=await page.reload({waitUntil:'domcontentloaded'});
-   assert(response,'Missing navigation response');
-   assert.equal(digest(await response.body()),freshHash,'Actual navigation served stale HTML');
-   await page.waitForFunction(()=>typeof mk306QuotaRescueData==='function'&&mk854HistoryReady);
+   // The app already reloads on controllerchange; a simultaneous manual reload
+   // aborts one of the competing navigations. Require the original tab to update
+   // automatically, and independently verify the exact bytes on a fresh navigation.
+   await page.waitForFunction(()=>typeof mk306QuotaRescueData==='function'&&mk854HistoryReady,undefined,{timeout:60000});
+   const probe=await context.newPage();
+   try{
+    const response=await probe.goto(url,{waitUntil:'domcontentloaded'});
+    assert(response,'Missing navigation response');
+    assert.equal(digest(await response.body()),freshHash,'Actual navigation served stale HTML');
+    await probe.waitForFunction(()=>typeof mk306QuotaRescueData==='function'&&mk854HistoryReady);
+   }finally{await probe.close()}
+   console.log('V306_PWA_AUTO_RELOAD_AND_BYTES_PASS',width,freshHash);
    assert.equal((await snapshot(page)).id,before.id);
    assert.equal((await snapshot(page)).coins,before.coins);
    assert.equal((await snapshot(page)).xp,before.xp);
