@@ -408,5 +408,61 @@
      });
    });
  }
- window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply,gate,transition,academic,settings,readSettings,checkpoint,inspectCheckpoint,planRecovery,bindRuntime,recoverDraft});
+ // Synthetic runtime directory. Scan within the same transaction as the
+ // write; neither stale UI names nor localStorage can reserve an identity.
+ const validRuntimeName=name=>typeof name==='string'&&name.length>0&&name.length<=100&&name===name.trim()&&
+   !Object.hasOwn(Object.prototype,name)&&name!=='prototype';
+ function directoryRows(tx,abort,done){
+   const rows=[],ids=new Set(),names=new Set(),req=tx.objectStore('profiles').openCursor();
+   req.onsuccess=()=>{
+     try{
+       const cursor=req.result;
+       if(!cursor){done(rows);return}
+       const r=cursor.value,id=cursor.primaryKey,name=r?.profile?.mk306SyntheticName;
+       if(!r||!validId(id)||r.profile?.profileId!==id||!Number.isSafeInteger(r.revision)||r.revision<0||
+          !validRuntimeName(name)||ids.has(id)||names.has(name))throw fail('INVALID_RUNTIME_DIRECTORY');
+       checkProfile(r.profile);ids.add(id);names.add(name);rows.push([id,r]);cursor.continue();
+     }catch(e){abort(e)}
+   };
+ }
+ function runtimeDirectory(db){
+   return transact(db,['meta','profiles'],'readonly',({get,tx,done,abort})=>get('meta','authority',m=>{
+     checkGate(m);directoryRows(tx,abort,done);
+   }));
+ }
+ function bindProfileLifecycle(db,reduce){
+   if(typeof reduce!=='function')throw fail('INVALID_RUNTIME_REDUCER');
+   return function command(input,{abortBeforeCommit=false}={}){
+     const op=copy(input);
+     if(!op||!validId(op.id)||!validId(op.profileId)||!validRuntimeName(op.name)||!['create','rename'].includes(op.action)||
+        !Number.isSafeInteger(op.expectedEpoch)||op.expectedEpoch<0||
+        (op.action==='create'?op.expectedRevision!==null:!Number.isSafeInteger(op.expectedRevision)||op.expectedRevision<0)||
+        typeof op.style!=='string')return Promise.reject(fail('INVALID_PROFILE_COMMAND'));
+     const fingerprint=JSON.stringify([op.action,op.profileId,op.name,op.style,op.expectedEpoch,op.expectedRevision]),key='profile:'+op.id;
+     return transact(db,['meta','profiles','receipts'],'readwrite',({get,put,done,abort,tx})=>get('meta','authority',m=>{
+       checkGate(m);get('receipts',key,old=>{
+         if(old){if(old.fingerprint!==fingerprint)throw fail('IDEMPOTENCY_CONFLICT');done({...old,replayed:true});return}
+         if(m.phase!=='open')throw fail('WRITER_FROZEN');
+         if(m.epoch!==op.expectedEpoch)throw fail('EPOCH_CONFLICT');
+         directoryRows(tx,abort,rows=>{
+           const old=rows.find(([id])=>id===op.profileId)?.[1];
+           if(rows.some(([id,r])=>id!==op.profileId&&r.profile.mk306SyntheticName===op.name))throw fail('PROFILE_NAME_TAKEN');
+           if(op.action==='create'&&old)throw fail('PROFILE_ID_TAKEN');
+           if(op.action==='rename'&&(!old||old.revision!==op.expectedRevision))throw fail('REVISION_CONFLICT');
+           if(old&&(old.draft||old.profile.activeAttempt))throw fail('ACTIVE_ATTEMPT_CONFLICT');
+           const next=reduce(old?copy(old):null,copy(op));
+           if(!next||typeof next.then==='function'||next.profile?.profileId!==op.profileId||next.profile.mk306SyntheticName!==op.name)throw fail('INVALID_PROFILE_RESULT');
+           checkProfile(next.profile);next.revision=old?old.revision+1:0;
+           if(!Number.isSafeInteger(next.revision))throw fail('REVISION_OVERFLOW');
+           assertJsonLossless(next);
+           const receipt={fingerprint,operationId:op.id,profileId:op.profileId,revision:next.revision,type:'profile.'+op.action,name:op.name};
+           put('profiles',op.profileId,next);put('receipts',key,receipt);
+           if(abortBeforeCommit){abort(fail('INJECTED_ABORT'));return}
+           done({...receipt,replayed:false});
+         });
+       });
+     }));
+   };
+ }
+ window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply,gate,transition,academic,settings,readSettings,checkpoint,inspectCheckpoint,planRecovery,bindRuntime,recoverDraft,runtimeDirectory,bindProfileLifecycle});
 })();

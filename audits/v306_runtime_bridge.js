@@ -9,7 +9,7 @@
     sessionStorage.getItem('mk306_runtime_fixture')!=='synthetic')return;
  const api=window.mk306SyntheticIdb,clone=x=>structuredClone(x);
  const fail=code=>Object.assign(new Error(code),{code});
- let db,commit,active=false,blocked=false,epoch=null,selected=null,tail=Promise.resolve(),lastError=null,legacyAttempts=0,source=null,sequence=0,lastCommitted=null;
+ let db,commit,profileCommit,active=false,blocked=false,epoch=null,selected=null,tail=Promise.resolve(),lastError=null,legacyAttempts=0,source=null,sequence=0,lastCommitted=null;
  const cache=new Map(),names=new Map(),pending=new Map();
  const rawSource=()=>JSON.stringify(Object.keys(localStorage).sort().map(k=>[k,localStorage.getItem(k)]));
  const authorityName='matkvest-v306-idb-synthetic-audit-v1';
@@ -21,7 +21,7 @@
  }
  function project(id){
    const rec=cache.get(id);if(!rec)throw fail('UNKNOWN_PROFILE');
-   const next={};
+   const next=Object.create(null);
    for(const [key,name] of names)next[name]=clone(cache.get(key).profile);
    profiles=next;currentProfile=names.get(id);state={...EMPTY_STATE,...clone(rec.profile)};
    mk305LocalProfiles=clone(next);selected=id;
@@ -168,13 +168,49 @@
      }catch(e){blocked=true;lastError='COMMITTED_RENDER_FAILED';return {...result,presentationPending:true}}
    }catch(e){lastError=e.code||e.name||String(e);return null}
  }
+ function reduceProfile(old,op){
+   const p=old?old.profile:clone(EMPTY_STATE);
+   if(!old){
+     p.profileId=op.profileId;p.nicknameStyleId='default';p.courseProgress={};p.questionHistory={};
+     p.attemptHistory=[];p.activeAttempt=null;
+     normalizeProfileShopData(p,{syncRewards:false});mk861NormalizeChestProfile(p);mk865NormalizeSaleProfile(p);
+   }else{
+     const premium=mk855PremiumNicknameItem(op.style);
+     if(premium&&!p.inventory.nicknameStyles?.includes(premium.id))throw fail('STYLE_NOT_OWNED');
+     p.nicknameStyleId=Object.hasOwn(NICKNAME_STYLES_854,op.style)?op.style:'default';
+   }
+   p.mk306SyntheticName=op.name;normalizeNicknameProfile854(p);ensureProfileIdentity(p,{touch:true});
+   return {...(old||{}),profile:p};
+ }
+ async function refreshDirectory(){
+   const rows=await api.runtimeDirectory(db);
+   names.clear();cache.clear();
+   for(const [id,r] of rows){names.set(id,r.profile.mk306SyntheticName);cache.set(id,r)}
+ }
+ function profileCommand(action,rawName,style){
+   const checked=nicknameInput854(rawName||'');
+   if(!checked.ok){lastError='INVALID_PROFILE_NAME';return Promise.resolve(null)}
+   const owner=action==='create'?'synthetic_new_'+crypto.randomUUID():selected,opId='profile_'+crypto.randomUUID();
+   const promise=tail.then(async()=>{
+     assertSource();
+     if(pending.size||mk872HasActiveLearning())throw fail('ACTIVE_LESSON');
+     const record=cache.get(owner);
+     const receipt=await profileCommit({id:opId,action,profileId:owner,name:checked.name,style,expectedEpoch:epoch,expectedRevision:action==='create'?null:record?.revision});
+     lastCommitted=clone(receipt);
+     try{await refreshDirectory();project(owner);if(rawSource()!==source)throw fail('HISTORICAL_SOURCE_CHANGED');stats();closeModal();lastError=null;}
+     catch(e){blocked=true;lastError='COMMITTED_PROJECTION_FAILED';return {...receipt,committed:true,presentationPending:true}}
+     return {...receipt,committed:true};
+   });
+   tail=promise.then(()=>true,e=>{lastError=e.code||e.name||String(e);return false});
+   return promise.catch(()=>null);
+ }
  async function select(i){
    await tail;assertSource();
    const name=window._profileNames?.[i],id=[...names].find(([,v])=>v===name)?.[0];
    if(!id)throw fail('UNKNOWN_PROFILE');
    if(pending.size)throw fail('PENDING_DRAFT');
    if(mk872HasActiveLearning())throw fail('ACTIVE_LESSON');
-   cache.set(id,await api.read(db,id));project(id);stats();closeModal();return true;
+   await refreshDirectory();if(!cache.has(id))throw fail('UNKNOWN_PROFILE');project(id);stats();closeModal();return true;
  }
  function installGuard(){
    const set=Storage.prototype.setItem,remove=Storage.prototype.removeItem,clear=Storage.prototype.clear;
@@ -195,6 +231,9 @@
    mkV877WriteReplacement=deny;mk305WithProfileTransaction=async()=>{lastError='UNINTEGRATED_LEGACY_TRANSACTION';return null};
    save=deny;persistSilently=deny;
    mk861OpenChestTransaction=openChest;selectProfile=select;
+   createProfile=()=>profileCommand('create',document.getElementById('newProfileName')?.value,'default');
+   saveProfileEdit854=(name=document.getElementById('mk854NicknameInput')?.value,style=mk854EditStyleId)=>profileCommand('rename',name,style);
+   deleteProfileById=deny;
    buyShopItem=(type,id)=>shopCommand('shop.buy',type,id);
    equipShopItem=(type,id,options)=>shopCommand('shop.equip',type,id,options);
    mk865SellItem=(type,id,rate)=>Number(rate)===0.5?shopCommand('shop.sellChest',type,id):null;
@@ -222,9 +261,9 @@
      if(typeof rec.profile.mk306SyntheticName!=='string')throw fail('NOT_RUNTIME_FIXTURE');
      names.set(id,rec.profile.mk306SyntheticName);cache.set(id,rec);
    }
-   if(names.size!==2||new Set(names.values()).size!==2)throw fail('NOT_RUNTIME_FIXTURE');
+   if(names.size<2||new Set(names.values()).size!==names.size)throw fail('NOT_RUNTIME_FIXTURE');
    const gate=await api.gate(db);if(gate.phase!=='open')throw fail('WRITER_FROZEN');
-   epoch=gate.epoch;commit=api.bindRuntime(db,reduce);
+   epoch=gate.epoch;commit=api.bindRuntime(db,reduce);profileCommit=api.bindProfileLifecycle(db,reduceProfile);
    const id=cache.has(state.profileId)?state.profileId:[...names].find(([,n])=>n===currentProfile)?.[0];
    if(!id)throw fail('FIXTURE_IDENTITY_MISMATCH');
    if(rawSource()!==initialSource)throw fail('HISTORICAL_SOURCE_CHANGED');
