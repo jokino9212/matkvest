@@ -77,7 +77,7 @@ withMatkvestBrowser(async(browser,url)=>{
  // Actual shop callbacks, with catalog validation and durable purchase/sale receipts.
  const shop=await browser.newContext({serviceWorkers:'block'});
  try{
-  const a=await boot(shop,address);
+  const a=await boot(shop,address);a.on('framenavigated',frame=>{if(frame===a.mainFrame())console.log('V306_SHOP_UNEXPECTED_NAVIGATION',frame.url())});
   await a.evaluate(()=>{state.coins=10000;state.xp=10000;save();return mk305FlushWrites()});
   const seeded=await init(a,true),id=seeded.selected,other=seeded.profiles.find(([x])=>x!==id)[0];
   const before=await read(a,id),untouched=await read(a,other),legacy=await source(a);
@@ -311,7 +311,9 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(await a.evaluate(()=>checkQuizInput()),null);
   const signatures=new Set([repaired.draft.values.q._signature]);
   for(let i=1;i<total;i++){
-   await a.locator('#quizNext').click();await a.locator('#quizCheck').waitFor();
+   await a.locator('#quizNext').click();
+   try{await a.locator('#quizCheck').waitFor({timeout:5000})}
+   catch(e){console.error('V306_LEARNING_NEXT_DIAGNOSTICS',JSON.stringify(await a.evaluate(()=>{const s=mk306Runtime.status();return {blocked:s.blocked,lastError:s.lastError,lastCommitted:s.lastCommitted&&{type:s.lastCommitted.type,result:s.lastCommitted.result},answered,finished:blockSession?.finished,done:blockSession?.done,currentItem:blockSession?.currentItem?.itemId,signature:q?._signature,feedback:document.getElementById('qfb')?.textContent,next:document.getElementById('quizNext')?.outerHTML,check:document.getElementById('quizCheck')?.outerHTML,handler:quizAdvanceResolved.toString().slice(0,500)}})));throw e}
    const next=await read(a,id);assert.equal(next.profile.activeAttempt.id,attempt);
    assert(!signatures.has(next.draft.values.q._signature));signatures.add(next.draft.values.q._signature);
    await fill(await solution());await a.locator('#quizCheck').click();await a.locator('#quizNext').waitFor();

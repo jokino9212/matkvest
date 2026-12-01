@@ -382,7 +382,7 @@
      if(selected!==owner||blocked)return {...result,presentationPending:true};
      try{
        stats();
-       if(command==='shop.sellChest'){mk865CloseSaleOverlay();if(modal.querySelector('.mk861-reveal'))mk861FinishReveal();rewardPop('Продано: +'+result.refundCoins+' 🪙');}
+       if(command==='shop.sellChest'){mk865CloseSaleOverlay();const fromReveal=!!modal.querySelector('.mk861-reveal');if(fromReveal)mk861FinishReveal();rewardPop('Продано: +'+result.refundCoins+' 🪙');if(fromReveal)return result;}
        else rewardPop(command==='shop.buy'?'Предмет куплен':'Оформление профиля изменено');
        if(options.fromCollection)openCollection();else openShop(type);
        return result;
