@@ -21,7 +21,12 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           s=Path("index.html").read_text().splitlines()
-          for lo,hi in [(42641,42725),(10160,10285),(12055,12085),(28265,28295),(26735,26835),(27270,27319),(12170,12187),(13405,13408),(26165,26220),(13458,13488),(26360,26383),(11185,11210),(12130,12150)]:
+          for lo,hi in [(42641,42725),(10160,10285),(12055,12085),(28265,28295),(26735,26835),(27270,27319),(12170,12187),(13405,13408),(26165,26220),(13458,13640),(12135,12165),(26360,26383),(11185,11210),(12130,12150)]:
               print("V306_SOURCE_WINDOW",lo,hi)
               for i in range(lo-1,min(hi,len(s))):print(f"{i+1}: {s[i]}")
+          for needle in ["function finishBlock(", "function finishAttemptItem(", "function syncActiveAttempt(", "function finalizeBlockAttempt(", "deleteProfileById(", "award=function", "function award("]:
+              print("V306_LEARNING_SOURCE",needle)
+              for i,line in enumerate(s):
+                  if needle in line and len(line)<10000:
+                      for n in range(max(0,i-2),min(len(s),i+42)):print(f"{n+1}: {s[n][:1800]}")
           PY
