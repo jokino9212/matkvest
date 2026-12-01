@@ -183,5 +183,83 @@
      });
    });
  }
- window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply,gate,transition,academic});
+ // Synthetic settings writer: immutable raw JSON, CAS, same global epoch.
+ // Raw text preserves unknown legacy settings without guessing their semantics.
+ function settings(db,input,{abortBeforeCommit=false}={}){
+   const op=copy(input);
+   if(!op||!validId(op.id)||!Number.isSafeInteger(op.expectedEpoch)||op.expectedEpoch<0||
+      !Number.isSafeInteger(op.expectedRevision)||op.expectedRevision<0||typeof op.raw!=='string')return Promise.reject(fail('INVALID_SETTINGS'));
+   try{const parsed=JSON.parse(op.raw);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw Error()}catch(_){return Promise.reject(fail('INVALID_SETTINGS'))}
+   const fingerprint=JSON.stringify([op.expectedEpoch,op.expectedRevision,op.raw]),key='settings:'+op.id;
+   return transact(db,['meta','profiles','receipts'],'readwrite',({get,put,done,abort})=>{
+     get('meta','authority',m=>{
+       checkGate(m);
+       get('receipts',key,old=>{
+         if(old){if(old.fingerprint!==fingerprint)throw fail('IDEMPOTENCY_CONFLICT');done({...old,replayed:true});return}
+         if(m.phase!=='open')throw fail('WRITER_FROZEN');
+         if(m.epoch!==op.expectedEpoch)throw fail('EPOCH_CONFLICT');
+         get('meta','settings',current=>{
+           const rev=current?current.revision:0;
+           if(!Number.isSafeInteger(rev)||rev<0||!Number.isSafeInteger(rev+1))throw fail('INVALID_SETTINGS_REVISION');
+           if(rev!==op.expectedRevision)throw fail('REVISION_CONFLICT');
+           const next={revision:rev+1,raw:op.raw},receipt={fingerprint,revision:next.revision};
+           put('meta','settings',next);put('receipts',key,receipt);
+           if(abortBeforeCommit){abort(fail('INJECTED_ABORT'));return}
+           done({...receipt,replayed:false});
+         });
+       });
+     });
+   });
+ }
+ function readSettings(db){
+   return transact(db,['meta'],'readonly',({get,done})=>get('meta','authority',m=>{
+     checkGate(m);get('meta','settings',current=>done(current||{revision:0,raw:null}));
+   }));
+ }
+ // Consistent read-only checkpoint of the entire synthetic database. No restore
+ // endpoint: a full snapshot may contain stale balances and consumed receipts.
+ async function checkpoint(db){
+   const payload=await transact(db,['meta','profiles','receipts'],'readonly',({get,done,tx,abort})=>{
+     get('meta','authority',m=>{
+       checkGate(m);
+       const records={meta:[],profiles:[],receipts:[]};
+       let pending=3;
+       for(const name of Object.keys(records)){
+         const req=tx.objectStore(name).openCursor();
+         req.onsuccess=()=>{
+           try{
+             const c=req.result;
+             if(c){records[name].push([c.primaryKey,c.value]);c.continue();return}
+             if(--pending===0)done({format:'mk306-synthetic-checkpoint-v1',activationAllowed:false,records});
+           }catch(e){abort(e)}
+         };
+       }
+     });
+   });
+   const raw=JSON.stringify(payload);
+   const sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+   return {raw,sha256};
+ }
+ async function inspectCheckpoint(input){
+   const data=copy(input);
+   if(!data||typeof data.raw!=='string'||typeof data.sha256!=='string'||!/^[a-f0-9]{64}$/.test(data.sha256))throw fail('INVALID_CHECKPOINT');
+   const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(data.raw)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+   if(hash!==data.sha256)throw fail('CHECKPOINT_DIGEST_MISMATCH');
+   let p;try{p=JSON.parse(data.raw)}catch(_){throw fail('INVALID_CHECKPOINT')}
+   if(p?.format!=='mk306-synthetic-checkpoint-v1'||p.activationAllowed!==false||!p.records||
+      Object.keys(p.records).sort().join(',')!=='meta,profiles,receipts')throw fail('INVALID_CHECKPOINT');
+   for(const name of ['meta','profiles','receipts']){
+     const rows=p.records[name];
+     if(!Array.isArray(rows)||rows.some(r=>!Array.isArray(r)||r.length!==2||typeof r[0]!=='string')||
+        new Set(rows.map(r=>r[0])).size!==rows.length)throw fail('INVALID_CHECKPOINT');
+   }
+   const m=new Map(p.records.meta);checkGate(m.get('authority'));
+   for(const [id,r] of p.records.profiles){
+     if(!r||r.profile?.profileId!==id||!Number.isSafeInteger(r.revision)||r.revision<0)throw fail('INVALID_CHECKPOINT');
+     checkProfile(r.profile);
+   }
+   // Integrity, not authenticity or compatibility with current state.
+   return {activationAllowed:false,restoreAllowed:false,profiles:p.records.profiles.length,receipts:p.records.receipts.length,reason:'RECOVERY_RECONCILIATION_REQUIRED'};
+ }
+ window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply,gate,transition,academic,settings,readSettings,checkpoint,inspectCheckpoint});
 })();

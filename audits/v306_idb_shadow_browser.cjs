@@ -119,6 +119,27 @@ withMatkvestBrowser(async(browser,url)=>{
   await a.reload();await a.addScriptTag({content:source});await a.evaluate(async()=>{window.db=await mk306SyntheticIdb.open()});
   assert.deepEqual((await read(a,'student_a')).draft,draft2.draft);
   pass('academic writer shares freeze and epoch fence, draft survives reload');
+  const settings=(page,op,options)=>page.evaluate(({op,options})=>mk306SyntheticIdb.settings(db,op,options).then(value=>({value}),error=>({code:typeof error.code==='string'?error.code:error.name})),{op,options});
+  const config={id:'settings1',expectedEpoch:4,expectedRevision:0,raw:' {"teacherMode":true,"unknownFutureField":[1,2],"theme":"dark"} '};
+  assert.equal((await settings(a,config,{abortBeforeCommit:true})).code,'INJECTED_ABORT');
+  assert.deepEqual(await a.evaluate(()=>mk306SyntheticIdb.readSettings(db)),{revision:0,raw:null});
+  const configs=await Promise.all([settings(a,config),settings(b,{...config,id:'settings2',raw:'{"theme":"light"}'})]);
+  assert.equal(configs.filter(x=>x.value&&!x.value.replayed).length,1);assert.equal(configs.filter(x=>x.code==='REVISION_CONFLICT').length,1);
+  const configWinner=configs[0].value?config:{...config,id:'settings2',raw:'{"theme":"light"}'};
+  assert.equal((await settings(b,configWinner)).value.replayed,true);
+  assert.deepEqual(await a.evaluate(()=>mk306SyntheticIdb.readSettings(db)),{revision:1,raw:configWinner.raw});
+  assert.equal((await settings(a,{...config,id:'invalid_settings',expectedRevision:1,raw:'[1]'})).code,'INVALID_SETTINGS');
+  assert.deepEqual((await read(a,'student_a')).draft,draft2.draft);
+  pass('settings CAS raw preservation abort and replay');
+  const checkpoint=await a.evaluate(()=>mk306SyntheticIdb.checkpoint(db));
+  const checked=await b.evaluate(c=>mk306SyntheticIdb.inspectCheckpoint(c),checkpoint);
+  assert.equal(checked.profiles,2);assert(checked.receipts>0);assert.equal(checked.restoreAllowed,false);assert.equal(checked.activationAllowed,false);
+  const snapshot=JSON.parse(checkpoint.raw);
+  assert.deepEqual(snapshot.records.profiles.find(([k])=>k==='student_a')[1].draft,draft2.draft);
+  assert.equal(snapshot.records.meta.find(([k])=>k==='settings')[1].raw,configWinner.raw);
+  assert.equal(await b.evaluate(c=>mk306SyntheticIdb.inspectCheckpoint({...c,raw:c.raw+' '}).then(()=>null,e=>e.code),checkpoint),'CHECKPOINT_DIGEST_MISMATCH');
+  assert.equal(await b.evaluate(()=>typeof mk306SyntheticIdb.restore),'undefined');
+  pass('consistent checkpoint covers settings profiles drafts and receipts without destructive restore');
   // Simulate upgrade from another tab: old handle must be closed, never silently reopen lower schema.
   await boot(b,address);
   const upgraded=await b.evaluate(()=>new Promise((resolve,reject)=>{
