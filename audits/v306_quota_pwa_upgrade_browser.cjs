@@ -54,8 +54,19 @@ withMatkvestBrowser(async(browser,url)=>{
     for(const name of names){const cache=await caches.open(name);if((await cache.keys()).some(k=>k.url.includes('/__matkvest_snapshot__/'+expected+'/index.html')))return true}
     return false;
    },freshHash,{timeout:60000});
-   await page.waitForFunction(async()=>{const r=await navigator.serviceWorker.getRegistration();return r?.active&&!r.installing&&!r.waiting});
-   await page.reload({waitUntil:'domcontentloaded'});
+   // Installation / cache completion is not the same as clients.claim().
+   // Require the current controller itself to report the new exact fingerprint.
+   await page.waitForFunction(expected=>new Promise(resolve=>{
+    const worker=navigator.serviceWorker.controller;if(!worker){resolve(false);return}
+    const channel=new MessageChannel();
+    const timer=setTimeout(()=>{channel.port1.close();resolve(false)},350);
+    channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data?.type==='MK306_QUOTA_BUILD'&&e.data.hash===expected)};
+    try{worker.postMessage({type:'MK306_QUOTA_BUILD'},[channel.port2])}catch(e){clearTimeout(timer);channel.port1.close();resolve(false)}
+   }),freshHash,{timeout:60000,polling:500});
+   console.log('V306_PWA_CONTROLLER_MATCH',width,freshHash);
+   const response=await page.reload({waitUntil:'domcontentloaded'});
+   assert(response,'Missing navigation response');
+   assert.equal(digest(await response.body()),freshHash,'Actual navigation served stale HTML');
    await page.waitForFunction(()=>typeof mk306QuotaRescueData==='function'&&mk854HistoryReady);
    assert.equal((await snapshot(page)).id,before.id);
    assert.equal((await snapshot(page)).coins,before.coins);

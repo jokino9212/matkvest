@@ -109,3 +109,14 @@
  }
  function mk861OpenChestTransaction(){return mk305WithProfileTransaction(mk305OpenChestLocked)}
  function mk305OpenChestLocked(){
+--- a/sw.js
++++ b/sw.js
+@@ -1,3 +1,8 @@
+ const CACHE_NAME = "matkvest-iphone-v306";
+ const APP_BUILD_HASH = "7e6e2b8de44e1eb4888b34f012288c32e24643eafe9c350fe79e9881935cb318";
++// Identify the actual controlling worker, not merely a downloaded cache snapshot.
++self.addEventListener('message', event => {
++  if (event.data?.type !== 'MK306_QUOTA_BUILD' || !event.ports?.[0]) return;
++  event.ports[0].postMessage({type:'MK306_QUOTA_BUILD',hash:APP_BUILD_HASH});
++});
+ const AVATAR_FILES = [
