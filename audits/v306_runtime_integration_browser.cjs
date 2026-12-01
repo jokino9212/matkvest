@@ -102,7 +102,7 @@ withMatkvestBrowser(async(browser,url)=>{
   const reward=await a.evaluate(r=>{const e=mk865SellEligibility(r.type,r.rewardId,state);return {type:r.type,id:r.rewardId,refund:e.refundNow,ok:e.ok,chest:e.chest}},opened);
   assert.equal(reward.ok,true);assert.equal(reward.chest,true);
   const preSale=await read(a,id);
-  const sold=await a.evaluate(r=>mk865SellItem(r.type,r.id,.5),reward);assert.equal(sold.committed,true);
+  const sold=await a.evaluate(r=>mk865SellItem(r.type,r.id,.5),reward);assert.equal(sold?.committed,true,JSON.stringify({reward,status:await status(a)}));
   const final=await read(a,id);assert.equal(final.profile.coins,preSale.profile.coins+reward.refund);
   assert(!final.profile.inventory[reward.type].includes(reward.id));
   assert.equal(final.profile.saleHistory.filter(x=>x.transactionId===sold.transactionId).length,1);

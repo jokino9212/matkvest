@@ -90,7 +90,7 @@
      // toggling remain blocked until their additional lifecycle is integrated.
      const {type,id}=op.payload;
      const slots={avatars:'avatar',frames:'frame',pets:'pet',titles:'title',backgrounds:'background',accessories:'accessory',effects:'effect'};
-     if(Object.keys(op.payload).sort().join(',')!=='id,type'||!Object.hasOwn(slots,type)||typeof id!=='string')throw fail('UNSUPPORTED_SHOP_ITEM');
+     if(Object.keys(op.payload).sort().join(',')!=='id,type'||typeof type!=='string'||!Object.hasOwn(SHOP_CATALOG,type)||!Array.isArray(SHOP_CATALOG[type])||typeof id!=='string'||(op.type!=='shop.sellChest'&&!Object.hasOwn(slots,type)))throw fail('UNSUPPORTED_SHOP_ITEM');
      normalizeProfileShopData(p,{syncRewards:false});mk861NormalizeChestProfile(p);mk865NormalizeSaleProfile(p);
      const item=catalogItem(type,id),owned=p.inventory[type]?.includes(id);
      if(!item||item.retiredPet||type==='avatars'&&mk873IsArchivedAvatar(id))throw fail('UNAVAILABLE_ITEM');
