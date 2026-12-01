@@ -331,7 +331,7 @@
      const op=copy(input);
      if(!op||!validId(op.id)||!validId(op.profileId)||!Number.isSafeInteger(op.expectedEpoch)||op.expectedEpoch<0||
        !Number.isSafeInteger(op.expectedRevision)||op.expectedRevision<0||
-       !['chest.open','draft.capture','shop.buy','shop.equip','shop.sellChest','quest.claim','stage.complete','learning.start','learning.check','learning.next','learning.skip'].includes(op.type))return Promise.reject(fail('INVALID_RUNTIME_COMMAND'));
+       !['chest.open','draft.capture','shop.buy','shop.equip','shop.sellChest','quest.claim','stage.complete','learning.start','learning.check','learning.next','learning.skip','quick.start','quick.check','quick.next','quick.finish'].includes(op.type))return Promise.reject(fail('INVALID_RUNTIME_COMMAND'));
      try{assertJsonLossless(op.payload)}catch(e){return Promise.reject(e)}
      const fingerprint=JSON.stringify([op.profileId,op.expectedEpoch,op.expectedRevision,op.type,op.payload]);
      const key='runtime:'+op.id;
@@ -347,7 +347,7 @@
              if(record.archivedAt!==undefined)throw fail('PROFILE_ARCHIVED');
              if(record.revision!==op.expectedRevision)throw fail('REVISION_CONFLICT');
              if(!Number.isSafeInteger(record.revision+1))throw fail('REVISION_OVERFLOW');
-             const attemptId=op.type==='stage.complete'||op.type.startsWith('learning.')?op.payload.attemptId:op.type==='draft.capture'?op.payload.draft?.attemptId:null;
+             const attemptId=op.type==='stage.complete'||op.type.startsWith('learning.')||op.type.startsWith('quick.')?op.payload.attemptId:op.type==='draft.capture'?op.payload.draft?.attemptId:null;
              if(attemptId!==null&&(typeof attemptId!=='string'||!attemptId||attemptId.length>128))throw fail('INVALID_ATTEMPT_ID');
              const attemptKey=attemptId===null?null:'attempt:'+op.profileId+':'+attemptId;
              const applyCommand=()=>{
@@ -360,7 +360,7 @@
              catch(e){if(e.code==='NON_JSON_VALUE')console.error('V306_JSON_REJECTION',JSON.stringify({type:op.type,path:e.jsonPath,reason:e.jsonReason}));throw e}
              const receipt={fingerprint,operationId:op.id,profileId:op.profileId,revision:next.revision,type:op.type,result:candidate.result};
              put('profiles',op.profileId,next);put('receipts',key,receipt);
-             if(op.type==='stage.complete')put('receipts',attemptKey,{profileId:op.profileId,attemptId,revision:next.revision,operationId:op.id});
+             if(op.type==='stage.complete'||op.type==='quick.finish')put('receipts',attemptKey,{profileId:op.profileId,attemptId,revision:next.revision,operationId:op.id});
              if(abortBeforeCommit){abort(fail('INJECTED_ABORT'));return}
              done({...receipt,replayed:false});
              };

@@ -456,7 +456,7 @@ withMatkvestBrowser(async(browser,url)=>{
  pass('ordinary G5 remainder, brackets and simplification actual UI via common transaction lifecycle');
  // Cross-grade representative actual UI: each ordinary catalog uses the same
  // typed start/check/next/complete path, including real skip confirmation.
- const crossGradeCases=[[1,'numbers_1_9'],[2,'numbers_100'],[3,'time'],[4,'numbers'],[6,'parallel_perpendicular'],[7,'linear_equation_one_variable'],[8,'linear_system_graphical']];
+ const crossGradeCases=[[1,'numbers_1_9'],[2,'numbers_100'],[3,'time'],[4,'numbers'],[5,'fraction_mix'],[6,'parallel_perpendicular'],[7,'linear_equation_one_variable'],[8,'linear_system_graphical']];
  const catalogProbe=await browser.newContext({serviceWorkers:'block'});
  try{
   const p=await boot(catalogProbe,address);
@@ -474,6 +474,7 @@ withMatkvestBrowser(async(browser,url)=>{
    const initial=await read(a,id),legacy=await source(a),other=seeded.profiles.find(([pid])=>pid!==id)[0],untouched=await read(a,other);
    await a.evaluate(grade=>openGrade(grade),grade);
    const started=await a.evaluate(({grade,topic})=>{
+    if(grade===5&&topic==='fraction_mix')return startG5FractionMix();
     const f={1:startG1QuizStage,2:startG2QuizStage,3:startG3QuizStage,4:startQuizStage,5:startG5QuizStage,6:startG6QuizStage,7:startG7QuizStage,8:startG8QuizStage}[grade];
     return f(grade===4||grade===5?topic:'g'+grade+':'+topic,0);
    },{grade,topic});
@@ -535,6 +536,7 @@ withMatkvestBrowser(async(browser,url)=>{
    await a.evaluate(()=>mk306Runtime.flush());
    const completed=await read(a,id),receipt=(await status(a)).lastCommitted;
    assert.equal(receipt.result.correct,total-skipped);assert.equal(receipt.result.skipped,skipped);
+   if(topic==='fraction_mix'){assert.equal(total,12);assert.equal(receipt.result.bonusXP,20);assert.equal(receipt.result.bonusCoins,8)}
    assert.equal(completed.profile.activeAttempt,null);assert.equal(completed.draft,undefined);
    assert.equal(completed.profile.solved,(initial.profile.solved||0)+total-skipped);
    assert.equal(completed.profile.attemptHistory.filter(r=>r.id===started.attemptId).length,1);
@@ -603,6 +605,41 @@ withMatkvestBrowser(async(browser,url)=>{
  }
  if(!writtenFailures.length)pass('all nine written/table entry points, wrong/replay/correction, resume, confirmed skip, full block and isolation');
  else console.log('V306_STAGE2_WRITTEN_FAILURES',JSON.stringify(writtenFailures));
+ const quickFailures=[];
+ const catalogCtx=await browser.newContext({serviceWorkers:'block'});
+ let trainers;try{const a=await boot(catalogCtx,address);trainers=await a.evaluate(()=>Object.keys(QUICK_TRAINERS));assert(trainers.length>0)}finally{await catalogCtx.close()}
+ for(const trainer of trainers){
+   const ctx=await browser.newContext({serviceWorkers:'block'});
+   try{
+     const a=await boot(ctx,address);
+     await a.evaluate(()=>{state.xp=10000;save();return mk305FlushWrites()});
+     const seeded=await init(a,true),id=seeded.selected,other=seeded.profiles.find(([pid])=>pid!==id)[0],untouched=await read(a,other),legacy=await source(a);
+     await a.evaluate(trainer=>openQuickTrainer(trainer),trainer);
+     const started=await a.evaluate(()=>startQuickTraining());assert(started?.committed,JSON.stringify(await status(a)));
+     const first=await read(a,id),q=first.draft.values.quickQuestion,wrong=q.options.find(x=>String(x)!==String(q.correct));
+     const option=value=>a.locator('#quickStage .quick-answer[data-quick-option='+JSON.stringify(String(value))+']');
+     await option(wrong).click();await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='quick.check');
+     const bad=await read(a,id);assert.equal(bad.profile.xp,first.profile.xp-2);assert.equal(bad.draft.values.quickQuestion.checks.length,1);
+     assert.equal(await a.evaluate(raw=>quickAnswer(document.getElementById('quickStage'),raw),String(wrong)),null);
+     assert.deepEqual(await read(a,id),bad);
+     assert((await a.evaluate(id=>mk306Runtime.resumeOwnedQuick(id),started.attemptId))?.resumed);
+     assert.deepEqual(await read(a,id),bad);
+     await option(q.correct).click();await a.locator('#quickNextBtn').waitFor();
+     const done=await read(a,id);assert.equal(done.profile.xp,bad.profile.xp+2);assert.equal(done.profile.coins,bad.profile.coins);assert.equal(done.draft.values.quickSession.answered,1);
+     await a.locator('#quickNextBtn').click();await a.waitForFunction(old=>quickQuestion?.instanceId!==old,q.instanceId);
+     const next=await read(a,id);assert.notEqual(next.draft.values.quickQuestion.instanceId,q.instanceId);
+     await option(next.draft.values.quickQuestion.correct).click();await a.locator('#quickNextBtn').waitFor();
+     const second=await read(a,id);assert.equal(second.profile.xp,done.profile.xp+3);assert.equal(second.profile.coins,done.profile.coins+1);
+     await a.locator('.quick-end-btn').click();await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='quick.finish');
+     const final=await read(a,id);assert.equal(final.draft,undefined);assert.equal(final.learningMode,undefined);
+     const history=final.profile.attemptHistory.find(x=>x.id===started.attemptId);
+     assert.equal(history.status,'finished');assert.equal(history.items.length,2);assert.equal(history.correct,1);
+     assert.deepEqual(await read(a,other),untouched);assert.equal(await source(a),legacy);
+     console.log('V306_STAGE2_QUICK_PASS',trainer);
+   }catch(e){quickFailures.push({trainer,error:String(e),stack:String(e.stack).slice(0,1200)});console.log('V306_STAGE2_QUICK_FAIL',JSON.stringify(quickFailures.at(-1)))}
+   finally{await ctx.close()}
+ }
+ if(!quickFailures.length)pass('all actual quick trainer catalogs: durable wrong/correct, repeat rejection, exact resume, next, stats and finish');
  // Separate context: a renderer fault after commit must not permit a second debit.
  const presentation=await browser.newContext({serviceWorkers:'block'});
  try{
@@ -685,5 +722,5 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.deepEqual(await read(a,id),after);assert.equal(await source(a),legacy);
   pass('externally signed frozen draft recovery only, exact legacy codec, invalid signature/fence/revision/expiry rejected, atomic abort and replay');
  }finally{await recovery.close()}
- assert.equal(crossGradeFailures.length+writtenFailures.length,0,JSON.stringify({crossGradeFailures,writtenFailures}));
+ assert.equal(crossGradeFailures.length+writtenFailures.length+quickFailures.length,0,JSON.stringify({crossGradeFailures,writtenFailures,quickFailures}));
 }).catch(e=>{console.error(e);process.exitCode=1});

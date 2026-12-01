@@ -15,6 +15,9 @@ def replace(old,new):
 # altering the retained accepted rescue artifact.
 replace('<title>МатКвест — 1–2–3–4–5–6–7–8 класс</title>','<title>МатКвест</title>\n<meta property="og:title" content="МатКвест">\n<meta property="og:site_name" content="МатКвест">\n<meta name="twitter:title" content="МатКвест">')
 assert hashlib.sha256(s.encode("utf-8")).hexdigest()=="56bb211db43bdf1cee1723f90e59707229729e151c72fb54f95947b7c58efca9"
+# History reducer is used with the isolated transaction profile; legacy callers retain persistence.
+replace("function recordTrainingSession(snapshot){","function recordTrainingSession(snapshot,persist=true){")
+replace("a.lastSessionAt=endedAt;save();return true","a.lastSessionAt=endedAt;if(persist)save();return true")
 # Allow the existing quest reducer to operate on an explicit transaction profile.
 replace("function recordQuestEvent(event){","function recordQuestEvent(event,profileData=state){")
 replace('if(!state||typeof state!=="object")return false;normalizeQuestState(state);ensureQuestBoard(state,{persist:false});const qstate=state.quests;let changed=false;', 'if(!profileData||typeof profileData!=="object")return false;normalizeQuestState(profileData);ensureQuestBoard(profileData,{persist:false});const qstate=profileData.quests;let changed=false;')

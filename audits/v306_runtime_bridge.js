@@ -78,7 +78,10 @@
    if(t.implemented===false||t.status==='pending'||t.rendererType==='pending'||grade===3&&g3WrittenMode(raw)||grade===4&&['column','table'].includes(raw)||grade===5&&raw==='fraction_mix')return null;
    return {grade,topicId:raw,key,kind};
  }
+ const mixStage={name:'Микс дробей',ico:'🎲',count:12,need:9,desc:'12 разных заданий по обыкновенным дробям'};
+ const stageFor=b=>b.kind==='g5mix'?mixStage:STAGES[b.stageIndex];
  function schoolSpec(grade,id){
+   if(grade===5&&['fraction_mix','g5:fraction_mix'].includes(id))return {grade:5,topicId:'fraction_mix',key:'g5:fraction_mix',kind:'g5mix'};
    const ordinary=topicSpec(grade,id);if(ordinary)return ordinary;
    if(typeof id!=='string'||(/^g[1-8]:/.test(id)&&!id.startsWith('g'+grade+':')))return null;
    const raw=rawCourseId(id);
@@ -106,7 +109,7 @@
    try{return fn()}finally{state=oldState;blockSession=oldBlock;qid=oldQid}
  }
  function syncLearningAttempt(p,b){
-   p.activeAttempt={id:b.attemptId,key:b.key,kind:b.kind,stageIndex:b.stageIndex,grade:b.grade,topicId:b.topicId,startedAt:b.startedAt,total:b.total,done:b.done,correct:b.correct,title:attemptTitle(b.key),stageName:STAGES[b.stageIndex].name,status:b.finished?'finishing':'active',errorXpEarned:0,errorCoinsEarned:0,practiceXpEarned:0,practiceCoinsEarned:0,practiceMode:null,controlXpEarned:0,controlCoinsEarned:0,controlBonusXp:0,controlGradeChoice:null,items:clone(b.items),currentItem:clone(b.currentItem)};
+   p.activeAttempt={id:b.attemptId,key:b.key,kind:b.kind,stageIndex:b.stageIndex,grade:b.grade,topicId:b.topicId,startedAt:b.startedAt,total:b.total,done:b.done,correct:b.correct,title:attemptTitle(b.key),stageName:stageFor(b).name,status:b.finished?'finishing':'active',errorXpEarned:0,errorCoinsEarned:0,practiceXpEarned:0,practiceCoinsEarned:0,practiceMode:null,controlXpEarned:0,controlCoinsEarned:0,controlBonusXp:0,controlGradeChoice:null,items:clone(b.items),currentItem:clone(b.currentItem)};
  }
  function makeLearningQuestion(p,b){
    const before=new Set(b.usedSignatures);
@@ -200,7 +203,8 @@
      const spec=schoolSpec(pl.grade,pl.topic);
      if(Object.keys(pl).sort().join(',')!=='attemptId,grade,stageIndex,topic'||!spec||pl.topic!==spec.topicId||!Number.isInteger(pl.stageIndex)||pl.stageIndex<0||pl.stageIndex>2||p.activeAttempt||record.draft||record.learningMode)throw fail('LEARNING_START_NOT_ALLOWED');
      if(pl.stageIndex>0&&!progressStagePassed(p.courseProgress?.[courseKey(spec.key)],pl.stageIndex-1))throw fail('STAGE_LOCKED');
-     const stage=STAGES[pl.stageIndex],b={...spec,stageIndex:pl.stageIndex,customStage:null,done:0,correct:0,total:stage.count,finished:false,usedSignatures:[],items:[],currentItem:null,startedAt:Date.now(),attemptId:pl.attemptId,reportId:null};
+     if(spec.kind==='g5mix'&&pl.stageIndex!==0)throw fail('INVALID_MIX_STAGE');
+     const stage=stageFor({...spec,stageIndex:pl.stageIndex}),b={...spec,stageIndex:pl.stageIndex,customStage:spec.kind==='g5mix'?clone(mixStage):null,done:0,correct:0,total:stage.count,finished:false,usedSignatures:[],items:[],currentItem:null,startedAt:Date.now(),attemptId:pl.attemptId,reportId:null};
      const question=makeSchoolExercise(p,b);syncLearningAttempt(p,b);
      record.learningMode=isWritten(b)?'school-written-v1':'ordinary-quiz-v1';record.draft=buildLearningDraft(p,b,question);
      ensureProfileIdentity(p,{touch:true});return {record,result:{attemptId:b.attemptId,itemId:b.currentItem.itemId}};
@@ -261,8 +265,146 @@
  }
  // Use the real v306 chest rules and catalog helpers, without the legacy
  // synchronous save/reveal boundary. No UI effect until transaction complete.
+ // Quick sessions are open-ended; spaced review may repeat facts, but
+ // question instances, completed history and rewards are transaction-fenced.
+ const quickOwned=rec=>rec?.learningMode==='quick-trainer-v1';
+ function inQuickContext(p,v,fn){
+   const old=[state,quickTrainerId,quickSelection,quickSession,quickQuestion,quickQuestionSettled,quickPenalty,quickMode];
+   [state,quickTrainerId,quickSelection,quickSession,quickQuestion,quickQuestionSettled,quickPenalty,quickMode]=[p,v.quickTrainerId,v.quickSelection,v.quickSession,v.quickQuestion,v.quickQuestionSettled,v.quickPenalty,'training'];
+   try{return fn()}finally{[state,quickTrainerId,quickSelection,quickSession,quickQuestion,quickQuestionSettled,quickPenalty,quickMode]=old}
+ }
+ function quickNewQuestion(p,v){
+   const q=inQuickContext(p,v,()=>quickFresh(v.quickTrainerId));
+   if(!q||!q.sig||!q.factKey||typeof q.text!=='string'||!Array.isArray(q.options)||!q.options.some(x=>String(x)===String(q.correct)))throw fail('QUICK_GENERATION_FAILED');
+   v.quickQuestion={...q,instanceId:'qq_'+crypto.randomUUID(),startedAt:Date.now(),checks:[],rewardState:mk855NewRewardState(q.sig),factUpdated:false};
+   v.quickQuestionSettled=false;v.quickPenalty=false;
+ }
+ function quickGoalProgress(p,s,item){
+   const g=p.activeTrainingGoal;
+   if(!g||g.status!=='active'||g.completed||quickKey(g.trainerId)!==quickKey(item.trainerId))return;
+   if(g.type==='correct'&&item.firstTry)g.progress=Math.min(g.target,g.progress+1);
+   else if(g.type==='streak')g.progress=Math.min(g.target,Math.max(g.progress,s.currentStreak));
+   else if(['weak','errors'].includes(g.type)&&item.firstTry&&g.eligibleFactKeys.includes(item.factKey)&&!g.countedFactKeys.includes(item.factKey)){
+     g.countedFactKeys.push(item.factKey);g.progress=Math.min(g.target,g.countedFactKeys.length);
+   }
+   if(g.progress<g.target)return;
+   g.progress=g.target;g.completed=true;g.status='completed';g.completedAt=Date.now();
+   if(s.goalIdAtStart===g.goalId)s.goalCompleted=true;
+   if(!g.rewardClaimed){g.rewardClaimed=true;p.xp+=Number(g.rewardXP||0);p.coins+=Number(g.rewardCoins||0);p.completedTrainingGoals=Math.max(0,Number(p.completedTrainingGoals||0))+1}
+ }
+ function reduceQuick(record,op){
+   const p=record.profile,pl=op.payload,keys=Object.keys(pl).sort().join(',');
+   if(op.type==='quick.start'){
+     const meta=quickMeta(pl.trainerId);
+     if(keys!=='attemptId,selection,trainerId'||!meta||quickKey(meta.id)!==pl.trainerId||p.activeAttempt||record.draft||record.learningMode||(p.attemptHistory||[]).some(x=>x.id===pl.attemptId||x.kind==='quicktrainer'&&x.status==='active'))throw fail('QUICK_START_NOT_ALLOWED');
+     const config=quickNormalizeSelection(pl.trainerId,pl.selection);
+     if(!same(config,pl.selection))throw fail('INVALID_QUICK_SELECTION');
+     const now=Date.now(),g=p.activeTrainingGoal,goal=g?.status==='active'&&quickKey(g.trainerId)===pl.trainerId?g:null;
+     const s={sessionId:'qs_'+crypto.randomUUID(),recordId:pl.attemptId,trainerId:meta.id,selectedConfig:clone(config),startedAt:now,answered:0,correct:0,wrong:0,currentStreak:0,bestSessionStreak:0,earnedXP:0,earnedCoins:0,startXP:p.xp,startCoins:p.coins,usedSignatures:[],lastSig:'',lastCore:'',lastTemplate:'',lastFactKey:'',reviewQueue:[],problemFacts:{},goalIdAtStart:goal?.goalId||null,goalTypeAtStart:goal?.type||null,goalCompleted:false,finalized:false};
+     const v={quickTrainerId:pl.trainerId,quickQuestion:null,quickQuestionSettled:false,quickPenalty:false,quickSession:s,quickMode:'training',quickSelection:clone(config)};
+     if(!inQuickContext(p,v,()=>quickModeFacts(pl.trainerId,config).length))throw fail('QUICK_EMPTY_POOL');
+     const history={id:pl.attemptId,key:meta.id,kind:'quicktrainer',activityType:'quick_trainer',trainerId:meta.id,grade:0,topicId:meta.id,title:meta.title,stageName:'Быстрый тренажёр',selectedConfig:clone(config),startedAt:now,endedAt:null,status:'active',items:[],total:0,done:0,correct:0};
+     p.attemptHistory=[history,...(p.attemptHistory||[])].slice(0,50);
+     quickNewQuestion(p,v);
+     record.learningMode='quick-trainer-v1';record.draft={schema:2,profileId:p.profileId,mode:'quick',attemptId:pl.attemptId,key:pl.trainerId,stage:null,updatedAt:now,title:meta.title,view:null,values:v};
+     ensureProfileIdentity(p,{touch:true});return {record,result:{attemptId:pl.attemptId,itemId:v.quickQuestion.instanceId}};
+   }
+   const d=record.draft,v=d?.values,s=v?.quickSession,q=v?.quickQuestion,meta=quickMeta(d?.key),history=p.attemptHistory?.find(x=>x.id===pl.attemptId);
+   if(!quickOwned(record)||d.mode!=='quick'||d.profileId!==p.profileId||d.attemptId!==pl.attemptId||s?.recordId!==pl.attemptId||!meta||v.quickTrainerId!==d.key||s.trainerId!==meta.id||!history||history.kind!=='quicktrainer'||history.trainerId!==meta.id||history.status!=='active'||s.finalized||!q||history.items.length!==s.answered||history.correct!==s.correct||!same(s.selectedConfig,v.quickSelection))throw fail('QUICK_IDENTITY_CONFLICT');
+   if(op.type==='quick.finish'){
+     if(keys!=='attemptId,itemId'||pl.itemId!==q.instanceId)throw fail('QUICK_FINISH_NOT_ALLOWED');
+     s.earnedXP=Math.max(0,p.xp-s.startXP);s.earnedCoins=Math.max(0,p.coins-s.startCoins);s.finalized=true;
+     history.status='finished';history.endedAt=Date.now();history.sessionSummary=clone(s);
+     inQuickContext(p,v,()=>{
+       const st=quickStatsFor(v.quickTrainerId);st.sessionsCompleted++;st.bestStreak=Math.max(st.bestStreak,s.bestSessionStreak);st.totalEarnedXP+=s.earnedXP;st.totalEarnedCoins+=s.earnedCoins;
+       if(s.answered>0)recordTrainingSession(s,false);
+     });
+     delete record.draft;delete record.learningMode;ensureProfileIdentity(p,{touch:true});
+     return {record,result:{attemptId:pl.attemptId,summary:clone(s)}};
+   }
+   if(op.type==='quick.next'){
+     if(keys!=='attemptId,itemId'||pl.itemId!==q.instanceId||!v.quickQuestionSettled||!q.factUpdated||!q.rewardState.rewardGranted)throw fail('QUICK_NEXT_NOT_ALLOWED');
+     quickNewQuestion(p,v);d.updatedAt=Date.now();ensureProfileIdentity(p,{touch:true});return {record,result:{attemptId:pl.attemptId,itemId:v.quickQuestion.instanceId}};
+   }
+   if(op.type!=='quick.check'||keys!=='attemptId,itemId,raw'||pl.itemId!==q.instanceId||v.quickQuestionSettled||q.factUpdated||q.rewardState.rewardGranted||typeof pl.raw!=='string'||pl.raw.length>100||!q.options.some(x=>String(x)===pl.raw))throw fail('QUICK_ANSWER_NOT_ALLOWED');
+   const raw=pl.raw,ok=raw===String(q.correct),rs=q.rewardState,key=quickCheckKey(raw,ok),now=Date.now();
+   if(!ok&&rs.wrongAnswerKeys.includes(key))throw fail('DUPLICATE_ANSWER');
+   q.checks.push({at:now,answer:raw,correct:ok});
+   let xp=0,coins=0;
+   if(!ok){
+     rs.wrongAnswerKeys.push(key);rs.wrongAttempts++;rs.rewardEligibility=rs.wrongAttempts===1?'half':'none';
+     const penalty=Math.min(p.xp,Math.max(0,Math.min(mk855PenaltyStep(rs.wrongAttempts,false),mk855PenaltyCap(false)-rs.penaltyApplied)));
+     p.xp-=penalty;rs.penaltyApplied+=penalty;xp=penalty?-penalty:0;p.streak=0;p.mistakes=Number(p.mistakes||0)+1;s.currentStreak=0;v.quickPenalty=true;
+   }else{
+     rs.rewardGranted=true;const firstTry=rs.wrongAttempts===0,cfg=MK859_REWARD_CONFIG.quick;
+     p.solved=Number(p.solved||0)+1;
+     if(firstTry){xp=cfg.xp;coins=cfg.coins;p.streak=Number(p.streak||0)+1;p.bestStreak=Math.max(Number(p.bestStreak||0),p.streak)}
+     else{p.streak=0;xp=rs.wrongAttempts===1?Math.max(1,Math.round(cfg.xp*.5)):0}
+     p.xp+=xp;p.coins+=coins;s.currentStreak++;s.bestSessionStreak=Math.max(s.bestSessionStreak,s.currentStreak);s.answered++;if(firstTry)s.correct++;else s.wrong++;
+     const item={itemId:'qti_'+q.instanceId,index:history.items.length+1,startedAt:q.startedAt,endedAt:now,durationMs:Math.max(0,now-q.startedAt),kind:'quicktrainer',activityType:'quick_trainer',trainerId:meta.id,factKey:q.factKey,label:meta.title,prompt:quickPromptPlain(q),correctAnswer:String(q.correct),studentAnswer:raw,checks:clone(q.checks),finalCorrect:true,firstTry,skipped:false,questionSignature:q.sig,templateId:q.templateId,questionModel:clone(q.model),selectedConfig:clone(s.selectedConfig),explanation:q.ex,rewardXP:xp,rewardCoins:coins};
+     history.items.push(item);history.total=history.done=history.items.length;history.correct=s.correct;
+     inQuickContext(p,v,()=>{
+       const st=quickStatsFor(v.quickTrainerId);st.questionsAnswered++;if(firstTry)st.correctAnswers++;
+       quickUpdateFactStats(v.quickTrainerId,q.factKey,firstTry,now);
+       if(!firstTry){s.problemFacts[q.factKey]=(s.problemFacts[q.factKey]||0)+1;quickScheduleReview(q.factKey)}
+     });
+     recordQuestEvent({type:'answer',item:clone(item),recordKind:'quicktrainer',key:meta.id,at:now},p);
+     quickGoalProgress(p,s,item);q.factUpdated=true;v.quickQuestionSettled=true;
+   }
+   s.earnedXP=Math.max(0,p.xp-s.startXP);s.earnedCoins=Math.max(0,p.coins-s.startCoins);d.updatedAt=now;ensureProfileIdentity(p,{touch:true});
+   return {record,result:{attemptId:pl.attemptId,itemId:q.instanceId,correct:ok,xp,coins,answered:s.answered}};
+ }
+ function renderOwnedQuick(rec){
+   const d=rec.draft,v=clone(d.values);
+   if(!quickOwned(rec)||!mk872DraftUsable(d))throw fail('INVALID_QUICK_DRAFT');
+   mk872Restoring=true;
+   try{
+     quickTrainerId=v.quickTrainerId;quickSelection=v.quickSelection;quickSession=v.quickSession;quickQuestion=v.quickQuestion;quickQuestionSettled=v.quickQuestionSettled;quickPenalty=v.quickPenalty;quickMode='training';trainingPlanRunContext=null;currentGrade=null;
+     const history=rec.profile.attemptHistory.find(x=>x.id===d.attemptId&&x.status==='active');
+     if(!history)throw fail('QUICK_HISTORY_MISSING');
+     mk872RenderQuickDraft(history);stats();
+   }finally{mk872Restoring=false}
+ }
+ async function quickCommand(type,payload){
+   if(!active||learningBusy)return null;
+   const owner=selected;learningBusy=true;
+   try{
+     const {promise}=enqueue(owner,type,payload),receipt=await promise,result={...receipt.result,committed:true,operationId:receipt.operationId};
+     if(selected!==owner||blocked)return {...result,presentationPending:true};
+     try{
+       if(type==='quick.finish'){
+         quickSession=null;quickQuestion=null;quickQuestionSettled=true;quickMode='summary';
+         rememberQuickResult(result.attemptId);refreshQuickTrainerFrame();renderQuickSummary(result.summary);stats();
+       }else renderOwnedQuick(cache.get(owner));
+       return result;
+     }catch(e){blocked=true;lastError='COMMITTED_RENDER_FAILED';console.error('V306_QUICK_RENDER_FAILURE',String(e));return {...result,presentationPending:true}}
+   }catch(e){lastError=e.code||e.name||String(e);return null}finally{learningBusy=false}
+ }
+ function startOwnedQuick(){
+   if(!quickTrainerId||quickMode!=='intro'||trainingPlanRunContext||mk872HasActiveLearning()||cache.get(selected)?.draft)return null;
+   const config=quickNormalizeSelection(quickTrainerId,quickSelection);
+   if(!quickModeFacts(quickTrainerId,config).length)return renderQuickIntro('Нет примеров для повторения.');
+   return quickCommand('quick.start',{attemptId:newAttemptId(),trainerId:quickTrainerId,selection:config});
+ }
+ function quickOwnedAction(type,raw){
+   const rec=cache.get(selected),v=rec?.draft?.values;
+   if(!quickOwned(rec)||!v||quickSession?.recordId!==rec.draft.attemptId||quickQuestion?.instanceId!==v.quickQuestion.instanceId)return null;
+   return quickCommand(type,{attemptId:rec.draft.attemptId,itemId:v.quickQuestion.instanceId,...(type==='quick.check'?{raw:String(raw)}:{})});
+ }
+ async function resumeOwnedQuick(attemptId){
+   if(!active||learningBusy||pending.size)return null;
+   const owner=selected;learningBusy=true;
+   try{
+     await tail;assertSource();const gate=await api.gate(db);
+     if(gate.phase!=='open'||gate.epoch!==epoch)throw fail('WRITER_FROZEN');
+     const rec=await api.read(db,owner);
+     if(rec.archivedAt!==undefined||!quickOwned(rec)||rec.draft?.attemptId!==attemptId||owner!==selected)throw fail('QUICK_IDENTITY_CONFLICT');
+     cache.set(owner,rec);project(owner);renderOwnedQuick(rec);lastError=null;return {attemptId,resumed:true,revision:rec.revision};
+   }catch(e){lastError=e.code||e.name||String(e);return null}finally{learningBusy=false}
+ }
  function reduce(record,op){
    const p=record.profile;
+   if(op.type.startsWith('quick.'))return reduceQuick(record,op);
    if(op.type.startsWith('learning.'))return reduceLearning(record,op);
    if(op.type==='draft.capture'){
      const d=op.payload.draft;
@@ -270,6 +412,7 @@
         !['block','quick'].includes(d.mode)||!d.values||typeof d.values!=='object')throw fail('INVALID_LEGACY_DRAFT');
      if(record.draft&&record.draft.attemptId!==d.attemptId)throw fail('ACTIVE_ATTEMPT_CONFLICT');
      if(Array.isArray(p.attemptHistory)&&p.attemptHistory.some(r=>String(r.id)===d.attemptId&&r.status==='finished'))throw fail('ATTEMPT_ALREADY_COMPLETED');
+     if(quickOwned(record))throw fail('QUICK_DRAFT_IS_COMMAND_OWNED');
      if(ownedLearning(record)){
        const old=record.draft;
        if(!old||d.attemptId!==old.attemptId||!same(d.values.block,old.values.block)||!same(d.values.q,old.values.q)||d.values.answered!==old.values.answered||d.values.quizPenalty!==old.values.quizPenalty)throw fail('STALE_LEARNING_DRAFT');
@@ -284,7 +427,7 @@
        !['active','finishing'].includes(a.status)||!Number.isInteger(a.stageIndex)||a.stageIndex<0||a.stageIndex>2||
        !Number.isInteger(a.total)||a.total<=0||a.done!==a.total||!Array.isArray(a.items)||a.items.length!==a.total||a.currentItem)
        throw fail('STAGE_NOT_READY');
-     const stage=STAGES[a.stageIndex];
+     const stage=stageFor(a);
      if(!stage||a.total!==stage.count||a.items.some(x=>!x.itemId||typeof x.finalCorrect!=='boolean'||typeof x.firstTry!=='boolean')||
        new Set(a.items.map(x=>x.itemId)).size!==a.total)throw fail('INVALID_STAGE_RESULTS');
      const correct=a.items.filter(x=>x.finalCorrect&&x.firstTry&&!x.skipped).length,corrected=a.items.filter(x=>x.finalCorrect&&!x.firstTry&&!x.skipped).length;
@@ -300,11 +443,11 @@
      const passed=correct>=stage.need||passedWithCorrection;
      if(passedWithCorrection)progress.masterPassedWithCorrection=true;
      let bonusXP=0,bonusCoins=0;
-     if(passed&&!progress.bonus[a.stageIndex]){bonusXP=[10,20,30][a.stageIndex];bonusCoins=[5,8,12][a.stageIndex];progress.bonus[a.stageIndex]=true;p.xp+=bonusXP;p.coins+=bonusCoins}
+     if(passed&&!progress.bonus[a.stageIndex]){bonusXP=a.kind==='g5mix'?20:[10,20,30][a.stageIndex];bonusCoins=a.kind==='g5mix'?8:[5,8,12][a.stageIndex];progress.bonus[a.stageIndex]=true;p.xp+=bonusXP;p.coins+=bonusCoins}
      const ratio=correct/a.total,stars=ratio>=1?3:ratio>=.8?2:ratio>=.6?1:0;
      const {currentItem,...rest}=a,finished={...rest,endedAt:Date.now(),passed,stars,status:'finished'};
      p.attemptHistory=[finished,...(p.attemptHistory||[])].slice(0,50);p.activeAttempt=null;
-     recordQuestEvent({type:'blockFinished',kind:a.kind,key:a.key,grade:a.grade,stageIndex:a.stageIndex,passed,stars,total:a.total,ordinaryStage:a.kind!=='g1quiz',at:finished.endedAt},p);
+     recordQuestEvent({type:'blockFinished',kind:a.kind,key:a.key,grade:a.grade,stageIndex:a.stageIndex,passed,stars,total:a.total,ordinaryStage:!['g1quiz','g5mix'].includes(a.kind),at:finished.endedAt},p);
      delete record.draft;delete record.learningMode;ensureProfileIdentity(p,{touch:true});
      return {record,result:{attemptId,passed,stars,correct,total:a.total,bonusXP,bonusCoins,stageName:stage.name,firstTry:correct,corrected,skipped:a.items.filter(x=>x.skipped).length,wrong:a.items.filter(x=>!x.finalCorrect&&!x.skipped).length}};
    }
@@ -411,7 +554,7 @@
    return {promise,n};
  }
  function captureDraft(d){
-   if(!active||learningBusy)return false;
+   if(!active||learningBusy||quickOwned(cache.get(selected)))return false;
    if(ownedLearning(cache.get(selected))){const old=cache.get(selected).draft;if(!old||settled(old)||same(old.view,d.view))return false}
    if(d.profileId!==selected){lastError='DRAFT_PROFILE_MISMATCH';return false}
    const {promise,n}=enqueue(selected,'draft.capture',{draft:d});
@@ -526,7 +669,7 @@
    return learningCommand('learning.next',{attemptId:blockSession.attemptId,itemId:blockSession.items.at(-1).itemId});
  }
  async function completeLearningStage(){
-   if(!active||learningBusy||!blockSession||!knownLearning(blockSession)||blockSession.customStage)return null;
+   if(!active||learningBusy||!blockSession||!knownLearning(blockSession)||blockSession.customStage&&blockSession.kind!=='g5mix')return null;
    const owner=selected,attemptId=blockSession.attemptId;
    try{
      if(blockSession.done!==blockSession.total)throw fail('STAGE_NOT_READY');
@@ -538,7 +681,7 @@
        stats();renderTopics();
        const spec=schoolSpec(blockSession.grade,blockSession.topicId),level=blockSession.stageIndex;
        const start=index=>startLearning(spec.grade,spec.topicId,index);
-       showVueResult('mountStageResult',{title:result.stageName+' завершена',stars:result.stars,correct:result.correct,total:result.total,firstTry:result.firstTry,corrected:result.corrected,wrong:result.wrong,skipped:result.skipped,message:result.passed?'Этап пройден.':'Этап завершён.',bonusXP:result.bonusXP,bonusCoins:result.bonusCoins},attemptId,{repeat:()=>start(level),next:result.passed&&level<2?()=>start(level+1):null});
+       showVueResult('mountStageResult',{title:result.stageName+' завершена',stars:result.stars,correct:result.correct,total:result.total,firstTry:result.firstTry,corrected:result.corrected,wrong:result.wrong,skipped:result.skipped,message:result.passed?'Этап пройден.':'Этап завершён.',bonusXP:result.bonusXP,bonusCoins:result.bonusCoins},attemptId,{repeat:()=>start(level),next:spec.kind!=='g5mix'&&result.passed&&level<2?()=>start(level+1):null});
        return result;
      }catch(e){blocked=true;lastError='COMMITTED_RENDER_FAILED';return {...result,presentationPending:true}}
    }catch(e){lastError=e.code||e.name||String(e);return null}
@@ -709,12 +852,17 @@
    claimQuest=claimLearningQuest;
    finishBlock=completeLearningStage;
    const previousRestoreDraft=mk872RestoreDraft;
-   mk872RestoreDraft=function(d){if(ownedLearning(cache.get(selected)))return resumeOwnedLearning(d?.attemptId);return previousRestoreDraft(d)};
+   mk872RestoreDraft=function(d){if(quickOwned(cache.get(selected)))return resumeOwnedQuick(d?.attemptId);if(ownedLearning(cache.get(selected)))return resumeOwnedLearning(d?.attemptId);return previousRestoreDraft(d)};
+   startQuickTraining=startOwnedQuick;
+   quickAnswer=(host,value)=>quickOwnedAction('quick.check',value);
+   quickNext=()=>quickOwnedAction('quick.next');
+   quickFinishTraining=()=>quickOwnedAction('quick.finish');
    startG1QuizStage=(id,level)=>startLearning(1,id,level);
    startG2QuizStage=(id,level)=>startLearning(2,id,level);
    startG3QuizStage=(id,level)=>startLearning(3,id,level);
    startQuizStage=(id,level)=>startLearning(4,id,level);
    startG5QuizStage=(id,level)=>startLearning(5,id,level);
+   startG5FractionMix=()=>startLearning(5,'fraction_mix',0);
    startG6QuizStage=(id,level)=>startLearning(6,id,level);
    startG7QuizStage=(id,level)=>startLearning(7,id,level);
    startG8QuizStage=(id,level)=>startLearning(8,id,level);
@@ -760,6 +908,7 @@
    if(rawSource()!==initialSource)throw fail('HISTORICAL_SOURCE_CHANGED');
    source=initialSource;active=true;project(id);installGuard();
    // Resume only from the authoritative draft, never from a legacy snapshot.
+   if(quickOwned(cache.get(id))){const resumed=await resumeOwnedQuick(cache.get(id).draft?.attemptId);if(!resumed){blocked=true;throw fail('QUICK_RESUME_FAILED')}}
    if(ownedLearning(cache.get(id))){const resumed=await resumeOwnedLearning(cache.get(id).draft?.attemptId);if(!resumed){blocked=true;throw fail('LEARNING_RESUME_FAILED')}}
    return {selected:id,profiles:[...names],epoch};
  }
@@ -779,6 +928,6 @@
  window.mk306RuntimeSkipExercise=skipLearning;
  window.mk306RuntimeCaptureDraft=captureDraft;
  window.mk306RuntimeReadDraft=readDraft;
- window.mk306Runtime=Object.freeze({start,showArchivedProfiles,recoverSignedDraft,resumeOwnedLearning,ordinaryTopicSpec:topicSpec,schoolTopicSpec:schoolSpec,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
+ window.mk306Runtime=Object.freeze({start,showArchivedProfiles,recoverSignedDraft,resumeOwnedLearning,resumeOwnedQuick,ordinaryTopicSpec:topicSpec,schoolTopicSpec:schoolSpec,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
    status:()=>({active,blocked,lastError,legacyAttempts,selected,epoch,lastCommitted:clone(lastCommitted),pending:[...pending.values()].map(clone)})});
 })();
