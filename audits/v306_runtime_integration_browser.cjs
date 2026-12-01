@@ -267,6 +267,55 @@ withMatkvestBrowser(async(browser,url)=>{
   assert(receipts.some(([k,r])=>k==='attempt:'+id+':'+completed.attemptId&&r.operationId===completed.operationId));
   pass('actual G5 stage completion from durable real answers commits result, bonus, quest update and attempt fence once');
  }finally{await stage.close()}
+ // Start the actual topic AFTER activation. All answers and next questions
+ // go through the new durable reducer, not the preactivation legacy fixture.
+ const full=await browser.newContext({serviceWorkers:'block'});
+ try{
+  const a=await boot(full,address),seeded=await init(a,true),id=seeded.selected,other=seeded.profiles.find(([x])=>x!==id)[0];
+  const initial=await read(a,id),untouched=await read(a,other),legacy=await source(a);
+  await a.evaluate(()=>openGrade(5));
+  const started=await a.evaluate(()=>startG5QuizStage('frac_to_mixed',0));
+  assert.equal(started?.committed,true,JSON.stringify(await status(a)));
+  await a.locator('#quizCheck').waitFor();
+  const first=await read(a,id),attempt=first.profile.activeAttempt.id,total=first.profile.activeAttempt.total;
+  assert.equal(first.draft.attemptId,attempt);assert.equal(first.profile.activeAttempt.currentItem.itemId,started.itemId);
+  const solution=()=>a.evaluate(()=>{
+   const {n,d}=q.answerRat,den=Number(document.getElementById('quizFracDen').value),whole=Math.floor(n/d);
+   return {quizFracWhole:String(whole),quizFracNum:String((n-whole*d)*den/d)};
+  });
+  const fill=async values=>{for(const [key,value] of Object.entries(values))await a.locator('#'+key).fill(value);await a.evaluate(()=>mk306Runtime.flush())};
+  const correct=await solution();
+  await fill({...correct,quizFracWhole:String(Number(correct.quizFracWhole)+10)});
+  await a.locator('#quizCheck').click();
+  await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='learning.check');
+  assert.equal(await a.evaluate(()=>mk306Runtime.flush()),true);
+  const wrong=await read(a,id);
+  assert.equal(wrong.profile.xp,Math.max(0,initial.profile.xp-2));assert.equal(wrong.profile.coins,initial.profile.coins);
+  assert.equal(wrong.profile.mistakes,(initial.profile.mistakes||0)+1);assert.equal(wrong.profile.activeAttempt.done,0);
+  assert.equal(await a.evaluate(()=>checkQuizInput()),null);assert.equal((await status(a)).lastError,'DUPLICATE_ANSWER');
+  assert.equal((await read(a,id)).profile.mistakes,wrong.profile.mistakes);
+  await fill(correct);await a.locator('#quizCheck').click();await a.locator('#quizNext').waitFor();
+  const repaired=await read(a,id);assert.equal(repaired.profile.xp,wrong.profile.xp+5);assert.equal(repaired.profile.coins,wrong.profile.coins);
+  assert.equal(repaired.profile.activeAttempt.done,1);assert.equal(repaired.profile.activeAttempt.correct,0);
+  assert.equal(repaired.profile.activeAttempt.items[0].firstTry,false);
+  assert.equal(await a.evaluate(()=>checkQuizInput()),null);
+  const signatures=new Set([repaired.draft.values.q._signature]);
+  for(let i=1;i<total;i++){
+   await a.locator('#quizNext').click();await a.locator('#quizCheck').waitFor();
+   const next=await read(a,id);assert.equal(next.profile.activeAttempt.id,attempt);
+   assert(!signatures.has(next.draft.values.q._signature));signatures.add(next.draft.values.q._signature);
+   await fill(await solution());await a.locator('#quizCheck').click();await a.locator('#quizNext').waitFor();
+   const r=await read(a,id);assert.equal(r.profile.activeAttempt.done,i+1);assert.equal(r.profile.activeAttempt.correct,i);
+  }
+  const pre=await read(a,id);
+  assert.equal(pre.profile.solved,(initial.profile.solved||0)+total);
+  await a.locator('#quizNext').click();await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='stage.complete');
+  assert.equal(await a.evaluate(()=>mk306Runtime.flush()),true);
+  const after=await read(a,id);
+  assert.equal(after.profile.activeAttempt,null);assert.equal(after.draft,undefined);assert.equal(after.learningMode,undefined);
+  assert.equal(after.profile.attemptHistory.filter(r=>r.id===attempt).length,1);assert.deepEqual(await read(a,other),untouched);assert.equal(await source(a),legacy);
+  pass('full actual G5 start, wrong/repeated/corrected answers, durable next questions and final completion entirely after IDB activation');
+ }finally{await full.close()}
  // Separate context: a renderer fault after commit must not permit a second debit.
  const presentation=await browser.newContext({serviceWorkers:'block'});
  try{

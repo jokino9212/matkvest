@@ -10,6 +10,7 @@
  const api=window.mk306SyntheticIdb,clone=x=>structuredClone(x);
  const fail=code=>Object.assign(new Error(code),{code});
  let db,commit,profileCommit,active=false,blocked=false,epoch=null,selected=null,tail=Promise.resolve(),lastError=null,legacyAttempts=0,source=null,sequence=0,lastCommitted=null;
+ let learningBusy=false;
  const cache=new Map(),names=new Map(),pending=new Map();
  const rawSource=()=>JSON.stringify(Object.keys(localStorage).sort().map(k=>[k,localStorage.getItem(k)]));
  const authorityName='matkvest-v306-idb-synthetic-audit-v1';
@@ -26,17 +27,102 @@
    profiles=next;currentProfile=names.get(id);state={...EMPTY_STATE,...clone(rec.profile)};
    mk305LocalProfiles=clone(next);selected=id;
  }
+ // Narrow actual G5 fraction lifecycle. Synchronous legacy generator/evaluator
+ // use explicit temporary transaction context; never invoke legacy save/award.
+ const LEARNING_KEY='g5:frac_to_mixed';
+ const ownedLearning=record=>record?.learningMode==='g5-fraction-v1';
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ function inLearningContext(p,b,fn){
+   const oldState=state,oldBlock=blockSession,oldQid=qid;
+   state=p;blockSession=b;qid=b.key;
+   try{return fn()}finally{state=oldState;blockSession=oldBlock;qid=oldQid}
+ }
+ function syncLearningAttempt(p,b){
+   p.activeAttempt={id:b.attemptId,key:b.key,kind:b.kind,stageIndex:b.stageIndex,grade:5,topicId:'frac_to_mixed',startedAt:b.startedAt,total:b.total,done:b.done,correct:b.correct,title:attemptTitle(b.key),stageName:STAGES[b.stageIndex].name,status:b.finished?'finishing':'active',errorXpEarned:0,errorCoinsEarned:0,practiceXpEarned:0,practiceCoinsEarned:0,practiceMode:null,controlXpEarned:0,controlCoinsEarned:0,controlBonusXp:0,controlGradeChoice:null,items:clone(b.items),currentItem:clone(b.currentItem)};
+ }
+ function makeLearningQuestion(p,b){
+   const before=new Set(b.usedSignatures);
+   const question=inLearningContext(p,b,()=>freshQuiz(b.key));
+   if(!question||question.answerMode!=='fraction'||!question.answerRat||!Number.isSafeInteger(question.answerRat.n)||!Number.isSafeInteger(question.answerRat.d)||question.answerRat.d<=0||!question._signature||before.has(question._signature))throw fail('QUESTION_GENERATION_FAILED');
+   const signature=question.sig||question._signature;
+   b.currentItem={itemId:newAttemptItemId(),index:b.items.length+1,startedAt:Date.now(),checks:[],finalCorrect:false,firstTry:false,skipped:false,kind:'quiz',label:quizTitleForId(b.key),prompt:quizAttemptPrompt(question),correctAnswer:correctChoicePlain(question),correctAnswerHtml:question.correctHtml||null,answerMode:question.answerMode,explanation:question.ex||'',grade:5,topicId:'frac_to_mixed',sourceTopicId:question.sourceTopicId||'frac_to_mixed',questionSignature:signature,questionSubtype:g3QuestionSubtype(question)||null,rewardState:mk855NewRewardState(signature)};
+   b.lastAnswerReward={xp:0,coins:0,bonus:''};
+   return clone(question);
+ }
+ function fieldsFor(question,raw={},ok=false,bad=false){
+   const den=question.stage18FixedDenominator;
+   return [['quizFracWhole',raw.whole||''],['quizFracNum',raw.numerator||''],['quizFracDen',raw.denominator||String(den||'')]].map(([key,value])=>({key,value,good:ok,ok:false,bad}));
+ }
+ function buildLearningDraft(p,b,question){
+   return {schema:2,profileId:p.profileId,mode:'block',attemptId:b.attemptId,key:b.key,stage:b.stageIndex,updatedAt:Date.now(),title:attemptTitle(b.key),view:{fields:fieldsFor(question),wrongChoices:[],message:''},values:{block:b,qid:b.key,q:question,answered:false,quizPenalty:false,mode:'add',task:null,columnSolved:false,columnPenalty:false,ta:0,tb:0,tableSolved:false,tablePenalty:false,errorWorkGradeFilter:'all',errorWorkStatusFilter:'active',errorWorkTopicFilter:null,weakGradeFilter:'all',weakStatusFilter:'all',controlSetupGrade:4,controlSetupCount:10}};
+ }
+ function reduceLearning(record,op){
+   const p=record.profile,pl=op.payload;
+   if(op.type==='learning.start'){
+     if(Object.keys(pl).sort().join(',')!=='attemptId,stageIndex,topic'||pl.topic!=='frac_to_mixed'||!Number.isInteger(pl.stageIndex)||pl.stageIndex<0||pl.stageIndex>2||p.activeAttempt||record.draft||record.learningMode)throw fail('LEARNING_START_NOT_ALLOWED');
+     if(pl.stageIndex>0&&!progressStagePassed(p.courseProgress?.[courseKey(LEARNING_KEY)],pl.stageIndex-1))throw fail('STAGE_LOCKED');
+     const stage=STAGES[pl.stageIndex],b={key:LEARNING_KEY,stageIndex:pl.stageIndex,kind:'g5quiz',customStage:null,done:0,correct:0,total:stage.count,finished:false,usedSignatures:[],items:[],currentItem:null,startedAt:Date.now(),attemptId:pl.attemptId,reportId:null,grade:5,topicId:'frac_to_mixed'};
+     const question=makeLearningQuestion(p,b);syncLearningAttempt(p,b);
+     record.learningMode='g5-fraction-v1';record.draft=buildLearningDraft(p,b,question);
+     ensureProfileIdentity(p,{touch:true});return {record,result:{attemptId:b.attemptId,itemId:b.currentItem.itemId}};
+   }
+   const d=record.draft,b=d?.values?.block,question=d?.values?.q,a=p.activeAttempt;
+   if(!ownedLearning(record)||!b||!question||b.key!==LEARNING_KEY||a?.id!==pl.attemptId||d.attemptId!==pl.attemptId||b.attemptId!==pl.attemptId||a.done!==b.done||a.correct!==b.correct||!same(a.items,b.items)||!same(a.currentItem,b.currentItem))throw fail('LEARNING_IDENTITY_CONFLICT');
+   if(op.type==='learning.next'){
+     if(Object.keys(pl).sort().join(',')!=='attemptId,itemId'||!d.values.answered||b.currentItem||b.finished||b.done>=b.total||b.items.at(-1)?.itemId!==pl.itemId)throw fail('NEXT_NOT_ALLOWED');
+     const next=makeLearningQuestion(p,b);syncLearningAttempt(p,b);
+     record.draft=buildLearningDraft(p,b,next);ensureProfileIdentity(p,{touch:true});
+     return {record,result:{attemptId:b.attemptId,itemId:b.currentItem.itemId}};
+   }
+   if(op.type!=='learning.check'||Object.keys(pl).sort().join(',')!=='attemptId,itemId,raw'||!b.currentItem||b.finished||d.values.answered||b.currentItem.itemId!==pl.itemId)throw fail('ANSWER_NOT_ALLOWED');
+   const raw=pl.raw;
+   if(!raw||Object.keys(raw).sort().join(',')!=='denominator,numerator,stage18Fraction,whole'||raw.stage18Fraction!==true||['whole','numerator','denominator'].some(k=>typeof raw[k]!=='string'||raw[k].length>100)||question.stage18FixedDenominator&&raw.denominator!==String(question.stage18FixedDenominator))throw fail('INVALID_ANSWER');
+   const ev=inLearningContext(p,b,()=>quizInputEvaluation(question,raw));
+   if(!ev.valid)throw fail('INVALID_ANSWER');
+   const item=b.currentItem,rs=item.rewardState,check={answer:ev.studentText,correct:!!ev.ok,details:ev.ok?[]:[ev.detail]},key=attemptCheckKey(check);
+   if(!rs||rs.rewardGranted||!Array.isArray(rs.wrongAnswerKeys)||!Array.isArray(item.checks))throw fail('INVALID_REWARD_STATE');
+   if(!ev.ok&&rs.wrongAnswerKeys.includes(key))throw fail('DUPLICATE_ANSWER');
+   item.checks.push({at:Date.now(),...check});
+   let xp=0,coins=0,bonus='';
+   if(!ev.ok){
+     rs.wrongAnswerKeys.push(key);rs.wrongAttempts++;rs.rewardEligibility=rs.wrongAttempts===1?'half':'none';
+     const want=Math.max(0,Math.min(mk855PenaltyStep(rs.wrongAttempts,false),mk855PenaltyCap(false)-rs.penaltyApplied)),actual=Math.min(want,p.xp);
+     rs.penaltyApplied+=actual;p.xp-=actual;p.streak=0;p.mistakes=Number(p.mistakes||0)+1;xp=-actual;
+     d.values.quizPenalty=true;
+     d.view={fields:fieldsFor(question,raw,false,true),wrongChoices:[],message:'Пока неверно. Попробуй ещё раз.'};
+   }else{
+     rs.rewardGranted=true;const firstTry=rs.wrongAttempts===0,cfg=MK859_REWARD_CONFIG.normal,beforeLevel=levelFor(p.xp);
+     p.solved=Number(p.solved||0)+1;
+     if(firstTry){p.streak=Number(p.streak||0)+1;p.bestStreak=Math.max(Number(p.bestStreak||0),p.streak);xp=cfg.xp;coins=cfg.coins;if(p.streak%10===0){coins+=15;bonus=' • серия '+p.streak+': +15 🪙'}else if(p.streak%5===0){coins+=5;bonus=' • серия '+p.streak+': +5 🪙'}}
+     else{p.streak=0;if(rs.wrongAttempts===1){xp=Math.max(1,Math.round(cfg.xp*.5));rs.rewardEligibility='half'}else rs.rewardEligibility='none'}
+     p.xp+=xp;p.coins+=coins;if(levelFor(p.xp)>beforeLevel)bonus+=' • новый уровень '+levelFor(p.xp)+'!';
+     Object.assign(item,{finalCorrect:true,firstTry,endedAt:Date.now(),studentAnswer:ev.studentText,studentAnswerHtml:ev.studentHtml,correctAnswer:ev.correctText,correctAnswerHtml:ev.correctHtml,explanation:question.ex||''});
+     item.durationMs=Math.max(0,item.endedAt-item.startedAt);
+     b.items.push(item);b.currentItem=null;b.done++;if(firstTry)b.correct++;b.finished=b.done===b.total;
+     b.lastAnswerReward={xp,coins,bonus,wrongAttempts:rs.wrongAttempts};
+     d.values.answered=true;d.view={fields:fieldsFor(question,raw,true,false),wrongChoices:[],message:''};
+     recordQuestEvent({type:'answer',item:clone(item),recordKind:b.kind,key:b.key,at:item.endedAt},p);
+   }
+   d.updatedAt=Date.now();syncLearningAttempt(p,b);ensureProfileIdentity(p,{touch:true});
+   return {record,result:{attemptId:b.attemptId,itemId:pl.itemId,correct:!!ev.ok,xp,coins,bonus,wrongAttempts:rs.wrongAttempts,done:b.done}};
+ }
  // Use the real v306 chest rules and catalog helpers, without the legacy
  // synchronous save/reveal boundary. No UI effect until transaction complete.
  function reduce(record,op){
    const p=record.profile;
+   if(op.type.startsWith('learning.'))return reduceLearning(record,op);
    if(op.type==='draft.capture'){
      const d=op.payload.draft;
      if(!d||d.schema!==2||d.profileId!==p.profileId||typeof d.attemptId!=='string'||!d.attemptId||
         !['block','quick'].includes(d.mode)||!d.values||typeof d.values!=='object')throw fail('INVALID_LEGACY_DRAFT');
      if(record.draft&&record.draft.attemptId!==d.attemptId)throw fail('ACTIVE_ATTEMPT_CONFLICT');
      if(Array.isArray(p.attemptHistory)&&p.attemptHistory.some(r=>String(r.id)===d.attemptId&&r.status==='finished'))throw fail('ATTEMPT_ALREADY_COMPLETED');
-     record.draft=clone(d);return {record,result:{attemptId:d.attemptId,updatedAt:d.updatedAt}};
+     if(ownedLearning(record)){
+       const old=record.draft;
+       if(!old||d.attemptId!==old.attemptId||!same(d.values.block,old.values.block)||!same(d.values.q,old.values.q)||d.values.answered!==old.values.answered||d.values.quizPenalty!==old.values.quizPenalty)throw fail('STALE_LEARNING_DRAFT');
+       if(!old.values.answered){old.view=clone(d.view);old.updatedAt=d.updatedAt}
+     }else record.draft=clone(d);
+     return {record,result:{attemptId:d.attemptId,updatedAt:d.updatedAt}};
    }
    if(op.type==='stage.complete'){
      const a=p.activeAttempt,attemptId=op.payload.attemptId;
@@ -65,7 +151,7 @@
      const {currentItem,...rest}=a,finished={...rest,endedAt:Date.now(),passed,stars,status:'finished'};
      p.attemptHistory=[finished,...(p.attemptHistory||[])].slice(0,50);p.activeAttempt=null;
      recordQuestEvent({type:'blockFinished',kind:a.kind,key:a.key,grade:a.grade,stageIndex:a.stageIndex,passed,stars,total:a.total,ordinaryStage:true,at:finished.endedAt},p);
-     delete record.draft;ensureProfileIdentity(p,{touch:true});
+     delete record.draft;delete record.learningMode;ensureProfileIdentity(p,{touch:true});
      return {record,result:{attemptId,passed,stars,correct,total:a.total,bonusXP,bonusCoins,stageName:stage.name,firstTry:correct,corrected,skipped:a.items.filter(x=>x.skipped).length,wrong:a.items.filter(x=>!x.finalCorrect&&!x.skipped).length}};
    }
    if(op.type==='quest.claim'){
@@ -171,7 +257,8 @@
    return {promise,n};
  }
  function captureDraft(d){
-   if(!active)return false;
+   if(!active||learningBusy)return false;
+   if(ownedLearning(cache.get(selected))){const old=cache.get(selected).draft;if(!old||old.values.answered||same(old.view,d.view))return false}
    if(d.profileId!==selected){lastError='DRAFT_PROFILE_MISMATCH';return false}
    const {promise,n}=enqueue(selected,'draft.capture',{draft:d});
    pending.set(selected,{sequence:n,draft:clone(d)});
@@ -198,8 +285,48 @@
      }
    }catch(e){lastError=e.code||e.name||String(e);MK861_CHEST_TRANSACTION_LOCK=false;return null}
  }
+ function renderOwnedLearning(d,initial){
+   if(!d||!d.values)throw fail('MISSING_LEARNING_DRAFT');
+   mk872Restoring=true;
+   try{
+     const val=clone(d.values);blockSession=val.block;qid=val.qid;q=val.q;answered=val.answered;quizPenalty=val.quizPenalty;trainingPlanRunContext=null;
+     const render=()=>mk872RenderDraftExercise(d.view);
+     if(initial||!document.getElementById('qstage'))mk872RenderDraftFrame(render);else{refreshBlockHead();render()}
+     stats();
+   }finally{mk872Restoring=false}
+ }
+ async function learningCommand(type,payload,initial=false){
+   if(!active||learningBusy)return null;
+   const owner=selected;
+   learningBusy=true;
+   const host=document.getElementById('qstage');if(host)host.inert=true;
+   try{
+     const {promise}=enqueue(owner,type,payload),receipt=await promise;
+     const result={...receipt.result,committed:true,operationId:receipt.operationId};
+     if(selected!==owner||blocked)return {...result,presentationPending:true};
+     try{renderOwnedLearning(cache.get(owner).draft,initial);return result}
+     catch(e){blocked=true;lastError='COMMITTED_RENDER_FAILED';return {...result,presentationPending:true}}
+   }catch(e){lastError=e.code||e.name||String(e);const fb=document.getElementById('qfb');if(fb&&lastError!=='DUPLICATE_ANSWER')fb.textContent='Не сохранено: '+lastError;return null}
+   finally{learningBusy=false;if(host)host.inert=false}
+ }
+ function startLearning(topic,stageIndex){
+   if(topic!=='frac_to_mixed'||trainingPlanRunContext||mk872HasActiveLearning())return null;
+   return learningCommand('learning.start',{topic,stageIndex,attemptId:newAttemptId()},true);
+ }
+ function checkLearningInput(){
+   if(!ownedLearning(cache.get(selected))||!blockSession?.currentItem||answered||learningBusy)return null;
+   const raw=quizInputRaw(q);
+   const ev=quizInputEvaluation(q,raw);
+   if(!ev.valid){const fb=document.getElementById('qfb');if(fb)fb.textContent=ev.message;return null}
+   return learningCommand('learning.check',{attemptId:blockSession.attemptId,itemId:blockSession.currentItem.itemId,raw});
+ }
+ function advanceLearning(){
+   if(!ownedLearning(cache.get(selected))||!blockSession||!answered||learningBusy)return null;
+   if(blockSession.finished)return completeLearningStage();
+   return learningCommand('learning.next',{attemptId:blockSession.attemptId,itemId:blockSession.items.at(-1).itemId});
+ }
  async function completeLearningStage(){
-   if(!active||!blockSession||blockSession.kind!=='g5quiz'||blockSession.customStage)return null;
+   if(!active||learningBusy||!blockSession||blockSession.kind!=='g5quiz'||blockSession.customStage)return null;
    const owner=selected,attemptId=blockSession.attemptId;
    try{
      if(blockSession.done!==blockSession.total)throw fail('STAGE_NOT_READY');
@@ -380,6 +507,8 @@
    confirmTeacherDeleteFinal=(id,value)=>archiveProfile(id,value);
    claimQuest=claimLearningQuest;
    finishBlock=completeLearningStage;
+   startG5QuizStage=startLearning;checkQuizInput=checkLearningInput;
+   nextQ=advanceLearning;quizAdvanceResolved=advanceLearning;requestQuizSkip=deny;
    buyShopItem=(type,id)=>shopCommand('shop.buy',type,id);
    equipShopItem=(type,id,options)=>shopCommand('shop.equip',type,id,options);
    mk865SellItem=(type,id,rate)=>Number(rate)===0.5?shopCommand('shop.sellChest',type,id):null;

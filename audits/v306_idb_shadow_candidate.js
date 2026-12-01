@@ -330,7 +330,7 @@
      const op=copy(input);
      if(!op||!validId(op.id)||!validId(op.profileId)||!Number.isSafeInteger(op.expectedEpoch)||op.expectedEpoch<0||
        !Number.isSafeInteger(op.expectedRevision)||op.expectedRevision<0||
-       !['chest.open','draft.capture','shop.buy','shop.equip','shop.sellChest','quest.claim','stage.complete'].includes(op.type))return Promise.reject(fail('INVALID_RUNTIME_COMMAND'));
+       !['chest.open','draft.capture','shop.buy','shop.equip','shop.sellChest','quest.claim','stage.complete','learning.start','learning.check','learning.next'].includes(op.type))return Promise.reject(fail('INVALID_RUNTIME_COMMAND'));
      try{assertJsonLossless(op.payload)}catch(e){return Promise.reject(e)}
      const fingerprint=JSON.stringify([op.profileId,op.expectedEpoch,op.expectedRevision,op.type,op.payload]);
      const key='runtime:'+op.id;
@@ -346,7 +346,7 @@
              if(record.archivedAt!==undefined)throw fail('PROFILE_ARCHIVED');
              if(record.revision!==op.expectedRevision)throw fail('REVISION_CONFLICT');
              if(!Number.isSafeInteger(record.revision+1))throw fail('REVISION_OVERFLOW');
-             const attemptId=op.type==='stage.complete'?op.payload.attemptId:op.type==='draft.capture'?op.payload.draft?.attemptId:null;
+             const attemptId=op.type==='stage.complete'||op.type.startsWith('learning.')?op.payload.attemptId:op.type==='draft.capture'?op.payload.draft?.attemptId:null;
              if(attemptId!==null&&(typeof attemptId!=='string'||!attemptId||attemptId.length>128))throw fail('INVALID_ATTEMPT_ID');
              const attemptKey=attemptId===null?null:'attempt:'+op.profileId+':'+attemptId;
              const applyCommand=()=>{
