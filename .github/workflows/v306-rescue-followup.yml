@@ -138,8 +138,10 @@ jobs:
           JS
           node audits/v306_quota_acceptance_generated.cjs
       - name: Existing legacy migration and quota regression
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
         run: node audits/stage26_quota_legacy_browser.cjs
       - name: Existing multi-tab reward and legacy serialization regression
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
         run: |
           node audits/v305_serialization_hardening_browser.cjs
           node audits/v305_serialization_legacy_browser.cjs
