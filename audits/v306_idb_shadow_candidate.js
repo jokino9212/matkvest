@@ -142,7 +142,8 @@
          get('profiles',op.profileId,record=>{
            if(!record)throw fail('UNKNOWN_PROFILE');
            if(record.profile?.profileId!==op.profileId||!Number.isSafeInteger(record.revision)||record.revision<0)throw fail('INVALID_PROFILE_RECORD');
-           if(record.revision!==op.expectedRevision)throw fail('REVISION_CONFLICT');
+           if(record.archivedAt!==undefined)throw fail('PROFILE_ARCHIVED');
+             if(record.revision!==op.expectedRevision)throw fail('REVISION_CONFLICT');
            if(!Number.isSafeInteger(record.revision+1))throw fail('REVISION_OVERFLOW');
            const next=copy(record.profile);
            next.coins+=op.deltaCoins;next.xp+=op.deltaXp;checkProfile(next);
@@ -186,6 +187,7 @@
            get('profiles',op.profileId,record=>{
              if(!record)throw fail('UNKNOWN_PROFILE');
              if(record.profile?.profileId!==op.profileId||!Number.isSafeInteger(record.revision)||record.revision<0)throw fail('INVALID_PROFILE_RECORD');
+             if(record.archivedAt!==undefined)throw fail('PROFILE_ARCHIVED');
              if(record.revision!==op.expectedRevision)throw fail('REVISION_CONFLICT');
              if(!Number.isSafeInteger(record.revision+1))throw fail('REVISION_OVERFLOW');
              if(record.draft&&record.draft.attemptId!==op.attemptId)throw fail('ACTIVE_ATTEMPT_CONFLICT');
@@ -341,6 +343,7 @@
            if(m.epoch!==op.expectedEpoch)throw fail('EPOCH_CONFLICT');
            get('profiles',op.profileId,record=>{
              if(!record||record.profile?.profileId!==op.profileId||!Number.isSafeInteger(record.revision)||record.revision<0)throw fail('INVALID_PROFILE_RECORD');
+             if(record.archivedAt!==undefined)throw fail('PROFILE_ARCHIVED');
              if(record.revision!==op.expectedRevision)throw fail('REVISION_CONFLICT');
              if(!Number.isSafeInteger(record.revision+1))throw fail('REVISION_OVERFLOW');
              const candidate=reduce(copy(record),copy(op));
@@ -390,6 +393,7 @@
          const now=Date.now();if(now<grant.issuedAt||now>=grant.expiresAt)throw fail('RECOVERY_GRANT_EXPIRED');
          get('profiles',grant.profileId,record=>{
            if(!record||record.profile?.profileId!==grant.profileId||!Number.isSafeInteger(record.revision)||record.revision<0)throw fail('INVALID_PROFILE_RECORD');
+           if(record.archivedAt!==undefined)throw fail('PROFILE_ARCHIVED');
            if(record.revision!==grant.expectedRevision)throw fail('REVISION_CONFLICT');
            if(record.draft!==undefined)throw fail('RECOVERY_DRAFT_ALREADY_EXISTS');
            if(record.profile.activeAttempt?.id!==grant.attemptId||
@@ -421,7 +425,9 @@
        const r=cursor.value,id=cursor.primaryKey,name=r?.profile?.mk306SyntheticName;
        if(!r||!validId(id)||r.profile?.profileId!==id||!Number.isSafeInteger(r.revision)||r.revision<0||
           !validRuntimeName(name)||ids.has(id)||names.has(name))throw fail('INVALID_RUNTIME_DIRECTORY');
-       checkProfile(r.profile);ids.add(id);names.add(name);rows.push([id,r]);cursor.continue();
+       checkProfile(r.profile);ids.add(id);
+       if(r.archivedAt!==undefined&&(!Number.isSafeInteger(r.archivedAt)||r.archivedAt<=0))throw fail('INVALID_ARCHIVE_MARKER');
+       names.add(name);rows.push([id,r]);cursor.continue();
      }catch(e){abort(e)}
    };
  }
@@ -434,7 +440,7 @@
    if(typeof reduce!=='function')throw fail('INVALID_RUNTIME_REDUCER');
    return function command(input,{abortBeforeCommit=false}={}){
      const op=copy(input);
-     if(!op||!validId(op.id)||!validId(op.profileId)||!validRuntimeName(op.name)||!['create','rename'].includes(op.action)||
+     if(!op||!validId(op.id)||!validId(op.profileId)||!validRuntimeName(op.name)||!['create','rename','archive'].includes(op.action)||
         !Number.isSafeInteger(op.expectedEpoch)||op.expectedEpoch<0||
         (op.action==='create'?op.expectedRevision!==null:!Number.isSafeInteger(op.expectedRevision)||op.expectedRevision<0)||
         typeof op.style!=='string')return Promise.reject(fail('INVALID_PROFILE_COMMAND'));
@@ -448,9 +454,11 @@
            const old=rows.find(([id])=>id===op.profileId)?.[1];
            if(rows.some(([id,r])=>id!==op.profileId&&r.profile.mk306SyntheticName===op.name))throw fail('PROFILE_NAME_TAKEN');
            if(op.action==='create'&&old)throw fail('PROFILE_ID_TAKEN');
-           if(op.action==='rename'&&(!old||old.revision!==op.expectedRevision))throw fail('REVISION_CONFLICT');
+           if(op.action!=='create'&&(!old||old.revision!==op.expectedRevision))throw fail('REVISION_CONFLICT');
+           if(old?.archivedAt!==undefined)throw fail('PROFILE_ARCHIVED');
+           if(op.action==='archive'&&(old.profile.mk306SyntheticName!==op.name||rows.filter(([,r])=>r.archivedAt===undefined).length<=1))throw fail('ARCHIVE_NOT_ALLOWED');
            if(old&&(old.draft||old.profile.activeAttempt))throw fail('ACTIVE_ATTEMPT_CONFLICT');
-           const next=reduce(old?copy(old):null,copy(op));
+           const next=op.action==='archive'?{...copy(old),archivedAt:Date.now()}:reduce(old?copy(old):null,copy(op));
            if(!next||typeof next.then==='function'||next.profile?.profileId!==op.profileId||next.profile.mk306SyntheticName!==op.name)throw fail('INVALID_PROFILE_RESULT');
            checkProfile(next.profile);next.revision=old?old.revision+1:0;
            if(!Number.isSafeInteger(next.revision))throw fail('REVISION_OVERFLOW');

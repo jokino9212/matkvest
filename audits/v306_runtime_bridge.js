@@ -185,7 +185,7 @@
  async function refreshDirectory(){
    const rows=await api.runtimeDirectory(db);
    names.clear();cache.clear();
-   for(const [id,r] of rows){names.set(id,r.profile.mk306SyntheticName);cache.set(id,r)}
+   for(const [id,r] of rows){if(r.archivedAt!==undefined)continue;names.set(id,r.profile.mk306SyntheticName);cache.set(id,r)}
  }
  function profileCommand(action,rawName,style){
    const checked=nicknameInput854(rawName||'');
@@ -199,6 +199,37 @@
      lastCommitted=clone(receipt);
      try{await refreshDirectory();project(owner);if(rawSource()!==source)throw fail('HISTORICAL_SOURCE_CHANGED');stats();closeModal();lastError=null;}
      catch(e){blocked=true;lastError='COMMITTED_PROJECTION_FAILED';return {...receipt,committed:true,presentationPending:true}}
+     return {...receipt,committed:true};
+   });
+   tail=promise.then(()=>true,e=>{lastError=e.code||e.name||String(e);return false});
+   return promise.catch(()=>null);
+ }
+ function showArchiveConfirmation(id){
+   if(!teacherUnlocked)return openTeacherEntry();
+   const name=names.get(id);if(!name)return;
+   // Actual teacher action: explicit reversible retention, not the legacy
+   // misleading "permanent deletion" dialog. No raw-data deletion.
+   show('<div class="mtop"><h2>Архивировать профиль?</h2></div><p>Данные сохранятся в архиве. Профиль исчезнет из списка. Введите точное имя: <b>'+esc(name)+'</b></p><input id="mk306ArchiveName" autocomplete="off"><div class="actions"><button class="btn" id="mk306ArchiveCancel">Отмена</button><button class="btn" id="mk306ArchiveConfirm" disabled>Архивировать</button></div><div id="mk306ArchiveError" role="alert"></div>');
+   const input=document.getElementById('mk306ArchiveName'),button=document.getElementById('mk306ArchiveConfirm');
+   input.addEventListener('input',()=>{button.disabled=input.value.trim()!==name});
+   document.getElementById('mk306ArchiveCancel').onclick=()=>closeModal();
+   button.onclick=async()=>{button.disabled=true;const result=await archiveProfile(id,input.value);if(!result?.committed){const error=document.getElementById('mk306ArchiveError');if(error)error.textContent='Архивирование не выполнено: '+lastError;button.disabled=input.value.trim()!==name}};
+ }
+ function archiveProfile(id,value){
+   if(!teacherUnlocked||names.get(id)!==String(value||'').trim()){lastError='ARCHIVE_CONFIRMATION_REQUIRED';return Promise.resolve(null)}
+   const name=names.get(id),revision=cache.get(id)?.revision,opId='profile_'+crypto.randomUUID();
+   const promise=tail.then(async()=>{
+     assertSource();
+     if(!teacherUnlocked)throw fail('ARCHIVE_CONFIRMATION_REQUIRED');
+     if(pending.size||mk872HasActiveLearning())throw fail('ACTIVE_LESSON');
+     const receipt=await profileCommit({id:opId,action:'archive',profileId:id,name,style:'default',expectedEpoch:epoch,expectedRevision:revision});
+     lastCommitted=clone(receipt);
+     try{
+       await refreshDirectory();project(names.has(selected)?selected:names.keys().next().value);
+       if(teacherViewingProfileId===id)teacherViewingProfileId=null;
+       if(rawSource()!==source)throw fail('HISTORICAL_SOURCE_CHANGED');
+       closeModal();stats();lastError=null;
+     }catch(e){blocked=true;lastError='COMMITTED_PROJECTION_FAILED';return {...receipt,committed:true,presentationPending:true}}
      return {...receipt,committed:true};
    });
    tail=promise.then(()=>true,e=>{lastError=e.code||e.name||String(e);return false});
@@ -233,7 +264,10 @@
    mk861OpenChestTransaction=openChest;selectProfile=select;
    createProfile=()=>profileCommand('create',document.getElementById('newProfileName')?.value,'default');
    saveProfileEdit854=(name=document.getElementById('mk854NicknameInput')?.value,style=mk854EditStyleId)=>profileCommand('rename',name,style);
+   // Keep the destructive synchronous legacy entry point disabled.
    deleteProfileById=deny;
+   requestTeacherDelete=showArchiveConfirmation;
+   confirmTeacherDeleteFinal=(id,value)=>archiveProfile(id,value);
    buyShopItem=(type,id)=>shopCommand('shop.buy',type,id);
    equipShopItem=(type,id,options)=>shopCommand('shop.equip',type,id,options);
    mk865SellItem=(type,id,rate)=>Number(rate)===0.5?shopCommand('shop.sellChest',type,id):null;
@@ -259,12 +293,13 @@
    if(meta?.legacySourceSha256!==initialDigest||rawSource()!==initialSource)throw fail('HISTORICAL_SOURCE_CHANGED');
    for(const [id,rec] of snap.records.profiles){
      if(typeof rec.profile.mk306SyntheticName!=='string')throw fail('NOT_RUNTIME_FIXTURE');
+     if(rec.archivedAt!==undefined)continue;
      names.set(id,rec.profile.mk306SyntheticName);cache.set(id,rec);
    }
-   if(names.size<2||new Set(names.values()).size!==names.size)throw fail('NOT_RUNTIME_FIXTURE');
+   if(names.size<1||new Set(names.values()).size!==names.size)throw fail('NOT_RUNTIME_FIXTURE');
    const gate=await api.gate(db);if(gate.phase!=='open')throw fail('WRITER_FROZEN');
    epoch=gate.epoch;commit=api.bindRuntime(db,reduce);profileCommit=api.bindProfileLifecycle(db,reduceProfile);
-   const id=cache.has(state.profileId)?state.profileId:[...names].find(([,n])=>n===currentProfile)?.[0];
+   const id=cache.has(state.profileId)?state.profileId:([...names].find(([,n])=>n===currentProfile)?.[0]||names.keys().next().value);
    if(!id)throw fail('FIXTURE_IDENTITY_MISMATCH');
    if(rawSource()!==initialSource)throw fail('HISTORICAL_SOURCE_CHANGED');
    source=initialSource;active=true;project(id);installGuard();

@@ -152,6 +152,32 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(await owner.evaluate(id=>{try{deleteProfileById(id);return null}catch(e){return e.code}},id),'LEGACY_WRITE_DISABLED_IN_SYNTHETIC_RUNTIME');
   assert.equal(await source(owner),legacy);assert.deepEqual(await read(owner,first.selected),original);
   pass('actual create/edit callbacks enforce atomic unique names across tabs, stable identity, no deletion or legacy write');
+  // The other tab selects the still-live new profile before archival.
+  await loser.evaluate(async id=>{
+   const d=await mk306SyntheticIdb.open(),rows=await mk306SyntheticIdb.runtimeDirectory(d);d.close();
+   // Refresh via selecting its original profile first.
+   window._profileNames=[...Object.keys(profiles)];await selectProfile(window._profileNames.indexOf(currentProfile));
+   window._profileNames=[...Object.keys(profiles)];await selectProfile(window._profileNames.indexOf('Новое имя'));
+  },id);
+  assert.equal((await status(loser)).selected,id);
+  assert.equal(await owner.evaluate(id=>confirmTeacherDeleteFinal(id,'Новое имя'),id),null);
+  assert.equal((await status(owner)).lastError,'ARCHIVE_CONFIRMATION_REQUIRED');
+  await owner.evaluate(id=>{teacherUnlocked=true;requestTeacherDelete(id)},id);
+  await owner.locator('#mk306ArchiveName').fill('Неверное имя');
+  assert.equal(await owner.locator('#mk306ArchiveConfirm').isDisabled(),true);
+  await owner.locator('#mk306ArchiveName').fill('Новое имя');
+  await owner.locator('#mk306ArchiveConfirm').click();
+  await owner.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='profile.archive');
+  assert.equal(await owner.evaluate(()=>mk306Runtime.flush()),true);
+  const archived=await read(owner,id);assert.deepEqual(archived.profile,after.profile);
+  assert.equal(archived.revision,after.revision+1);assert(archived.archivedAt>0);
+  assert.equal(await owner.evaluate(()=>Object.hasOwn(profiles,'Новое имя')),false);
+  assert.notEqual((await status(owner)).selected,id);
+  assert.equal(await loser.evaluate(()=>mk861OpenChestTransaction()),null);
+  assert.equal((await status(loser)).lastError,'PROFILE_ARCHIVED');
+  assert.deepEqual(await read(owner,id),archived);
+  assert.equal(await source(owner),legacy);assert.deepEqual(await read(owner,first.selected),original);
+  pass('actual teacher archive confirmation, preserved complete profile and receipt, stale tab cannot write');
  }finally{await lifecycle.close()}
  // Separate context: a renderer fault after commit must not permit a second debit.
  const presentation=await browser.newContext({serviceWorkers:'block'});
