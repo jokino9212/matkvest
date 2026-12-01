@@ -3,13 +3,25 @@ const assert=require('node:assert/strict');
 const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
 const {readFile}=require('node:fs/promises');
 async function download(page,name){
- const [d]=await Promise.all([page.waitForEvent('download'),page.locator('#mk306-quota-rescue').getByRole('button',{name,exact:true}).click()]);
+ const button=page.locator('#mk306-quota-rescue').getByRole('button',{name,exact:true});
+ const event=page.waitForEvent('download',{timeout:10000}).then(d=>({d}),error=>({error}));
+ await button.click();
+ const {d,error}=await event;
+ if(error){
+  console.error('V306_DOWNLOAD_DIAGNOSTICS',JSON.stringify(await page.evaluate(()=>({
+   host:document.getElementById('mk306-quota-rescue')?.innerText,
+   trace:window.mk306TestClickTrace,dialog:document.querySelector('.mk872-training-dialog')?.innerText,
+   fn:downloadJsonObject.toString().slice(0,2000),
+   rescue:(()=>{try{return {keys:Object.keys(mk306QuotaRescueData()),size:JSON.stringify(mk306QuotaRescueData()).length}}catch(e){return {error:String(e),stack:e.stack}}})()
+  }))));
+  throw error;
+ }
  assert.equal(await d.failure(),null);return JSON.parse(await readFile(await d.path(),'utf8'));
 }
 withMatkvestBrowser(async(browser,url)=>{
  const ctx=await browser.newContext({serviceWorkers:'block',acceptDownloads:true});
  try{
-  const a=await ctx.newPage();await a.goto(url);
+  const a=await ctx.newPage();a.on('pageerror',e=>console.error('V306_PAGE_ERROR',String(e)));a.on('console',m=>{if(['error','warning'].includes(m.type()))console.log('V306_BROWSER',m.type(),m.text().slice(0,500))});await a.goto(url);
   await a.waitForFunction(()=>mk854HistoryReady&&typeof mk306ReadArchiveRescueEvidence==='function');
   const fixture=await a.evaluate(async()=>{
    state.coins=3000;
@@ -33,6 +45,14 @@ withMatkvestBrowser(async(browser,url)=>{
   });
   assert.equal(failed.ok,false);assert.equal(failed.old,failed.after);
   await a.locator('#mk306-quota-rescue').waitFor();
+  await a.evaluate(()=>{
+   window.mk306TestClickTrace=[];
+   const log=where=>event=>{const target=event.target;window.mk306TestClickTrace.push({where,tag:target?.tagName,text:target?.textContent?.slice(0,80),prevented:event.defaultPrevented})};
+   window.addEventListener('click',log('window_capture'),true);
+   document.addEventListener('click',log('document_capture'),true);
+   document.getElementById('mk306-quota-rescue').addEventListener('click',log('rescue_capture'),true);
+   document.getElementById('mk306-quota-rescue').addEventListener('click',log('rescue_bubble'));
+  });
   await ctx.setOffline(true);
   const primary=await download(a,'Скачать аварийную копию');
   assert.equal(primary.complete,false);assert.equal(primary.automaticImport,false);
