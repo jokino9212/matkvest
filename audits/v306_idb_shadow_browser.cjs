@@ -140,6 +140,21 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(await b.evaluate(c=>mk306SyntheticIdb.inspectCheckpoint({...c,raw:c.raw+' '}).then(()=>null,e=>e.code),checkpoint),'CHECKPOINT_DIGEST_MISMATCH');
   assert.equal(await b.evaluate(()=>typeof mk306SyntheticIdb.restore),'undefined');
   pass('consistent checkpoint covers settings profiles drafts and receipts without destructive restore');
+  const lossless=await a.evaluate(async()=>{
+    const bad={id:'non_json_draft',profileId:'student_a',attemptId:'attempt_next',expectedEpoch:4,expectedRevision:9,action:'draft',
+     draft:{schema:2,attemptId:'attempt_next',fields:[{key:'quizFracNum',value:'007'}],unexpected:new Map([['lost',1]])}};
+    const rejected=await mk306SyntheticIdb.academic(db,bad).then(()=>null,e=>e.code);
+    const original=await mk306SyntheticIdb.read(db,'student_a');
+    // Simulate an unsupported historical IDB value. A checkpoint must fail,
+    // not silently serialize the Map as {}.
+    await new Promise((ok,bad)=>{const tx=db.transaction('profiles','readwrite');tx.objectStore('profiles').put({...original,unexpected:new Map([['lost',1]])},'student_a');tx.oncomplete=ok;tx.onabort=()=>bad(tx.error)});
+    const backupRejected=await mk306SyntheticIdb.checkpoint(db).then(()=>null,e=>e.code);
+    await new Promise((ok,bad)=>{const tx=db.transaction('profiles','readwrite');tx.objectStore('profiles').put(original,'student_a');tx.oncomplete=ok;tx.onabort=()=>bad(tx.error)});
+    return {rejected,backupRejected};
+  });
+  assert.deepEqual(lossless,{rejected:'NON_JSON_VALUE',backupRejected:'NON_JSON_VALUE'});
+  assert.equal((await read(a,'student_a')).revision,9);
+  pass('non-JSON values rejected instead of silently lost in backup');
   // Simulate upgrade from another tab: old handle must be closed, never silently reopen lower schema.
   await boot(b,address);
   const upgraded=await b.evaluate(()=>new Promise((resolve,reject)=>{

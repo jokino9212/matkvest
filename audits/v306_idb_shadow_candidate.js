@@ -8,6 +8,23 @@
  const fail=code=>Object.assign(new Error(code),{code});
  const validId=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(x);
  const copy=x=>structuredClone(x);
+ // The synthetic checkpoint uses JSON. Refuse values that JSON silently
+ // coerces/drops rather than emitting an apparently complete lossy backup.
+ function assertJsonLossless(value,stack=new Set()){
+   if(value===null||typeof value==='string'||typeof value==='boolean')return;
+   if(typeof value==='number'&&Number.isFinite(value)&&!Object.is(value,-0))return;
+   if(!value||typeof value!=='object'||stack.has(value))throw fail('NON_JSON_VALUE');
+   stack.add(value);
+   try{
+     if(Array.isArray(value)){
+       if(Object.keys(value).length!==value.length)throw fail('NON_JSON_VALUE');
+       for(let i=0;i<value.length;i++){if(!Object.hasOwn(value,i))throw fail('NON_JSON_VALUE');assertJsonLossless(value[i],stack)}
+     }else{
+       if(Object.getPrototypeOf(value)!==Object.prototype&&Object.getPrototypeOf(value)!==null)throw fail('NON_JSON_VALUE');
+       for(const key of Object.keys(value))assertJsonLossless(value[key],stack);
+     }
+   }finally{stack.delete(value)}
+ }
  const checkProfile=p=>{
    if(!p||!validId(p.profileId)||!Number.isSafeInteger(p.coins)||p.coins<0||
        !Number.isSafeInteger(p.xp)||p.xp<0)throw fail('INVALID_PROFILE');
@@ -51,7 +68,7 @@
    });
  }
  function seed(db,input){
-   const data=copy(input);validateSeed(data);
+   const data=copy(input);validateSeed(data);assertJsonLossless(data);
    return transact(db,['meta','profiles','receipts'],'readwrite',({get,put,done})=>{
      get('meta','authority',existing=>{
        if(existing)throw fail('ALREADY_INITIALIZED');
@@ -66,7 +83,7 @@
    return transact(db,['meta','profiles'],'readonly',({get,done})=>{
      get('meta','authority',m=>{
        if(m?.schema!==V||m.mode!=='synthetic-shadow')throw fail('NOT_INITIALIZED');
-       get('profiles',id,record=>{if(!record)throw fail('UNKNOWN_PROFILE');checkProfile(record.profile);done(record)});
+       get('profiles',id,record=>{if(!record)throw fail('UNKNOWN_PROFILE');checkProfile(record.profile);if(record.profile.profileId!==id||!Number.isSafeInteger(record.revision)||record.revision<0)throw fail('INVALID_PROFILE_RECORD');done(record)});
      });
    });
  }
@@ -119,6 +136,7 @@
          if(m.epoch!==op.expectedEpoch)throw fail('EPOCH_CONFLICT');
          get('profiles',op.profileId,record=>{
            if(!record)throw fail('UNKNOWN_PROFILE');
+           if(record.profile?.profileId!==op.profileId||!Number.isSafeInteger(record.revision)||record.revision<0)throw fail('INVALID_PROFILE_RECORD');
            if(record.revision!==op.expectedRevision)throw fail('REVISION_CONFLICT');
            if(!Number.isSafeInteger(record.revision+1))throw fail('REVISION_OVERFLOW');
            const next=copy(record.profile);
@@ -147,6 +165,7 @@
       new Set(op.draft.fields.map(f=>f.key)).size!==op.draft.fields.length))return Promise.reject(fail('INVALID_DRAFT'));
    if(op.action==='complete'&&(!Number.isSafeInteger(op.deltaXp)||op.deltaXp<0||
       !Number.isSafeInteger(op.deltaCoins)||op.deltaCoins<0))return Promise.reject(fail('INVALID_COMPLETION'));
+   if(op.action==='draft'){try{assertJsonLossless(op.draft)}catch(e){return Promise.reject(e)}}
    const fingerprint=JSON.stringify([op.profileId,op.attemptId,op.action,op.expectedEpoch,op.expectedRevision,
      op.action==='draft'?op.draft:[op.deltaXp,op.deltaCoins]]);
    const key='academic:'+op.id, attemptKey='attempt:'+op.profileId+':'+op.attemptId;
@@ -161,6 +180,7 @@
            if(completed)throw fail('ATTEMPT_ALREADY_COMPLETED');
            get('profiles',op.profileId,record=>{
              if(!record)throw fail('UNKNOWN_PROFILE');
+             if(record.profile?.profileId!==op.profileId||!Number.isSafeInteger(record.revision)||record.revision<0)throw fail('INVALID_PROFILE_RECORD');
              if(record.revision!==op.expectedRevision)throw fail('REVISION_CONFLICT');
              if(!Number.isSafeInteger(record.revision+1))throw fail('REVISION_OVERFLOW');
              if(record.draft&&record.draft.attemptId!==op.attemptId)throw fail('ACTIVE_ATTEMPT_CONFLICT');
@@ -236,6 +256,7 @@
        }
      });
    });
+   assertJsonLossless(payload);
    const raw=JSON.stringify(payload);
    const sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw)))].map(x=>x.toString(16).padStart(2,'0')).join('');
    return {raw,sha256};
