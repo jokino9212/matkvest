@@ -1,5 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
+const {generateKeyPairSync,sign}=require('node:crypto');
 const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
 const pass=x=>console.log('V306_RUNTIME_PASS '+x);
 async function boot(ctx,address){
@@ -119,4 +120,39 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.deepEqual((await read(a,id)).draft,draft);
   pass('actual input event and full legacy draft codec commit to IDB; unsupported deletion denied');
  }finally{await lesson.close()}
+ // External synthetic issuer: private key stays in Node, not browser storage.
+ const recovery=await browser.newContext({serviceWorkers:'block'});
+ try{
+  const a=await boot(recovery,address);
+  await a.evaluate(()=>{openGrade(5);startG5QuizStage('frac_to_mixed',0)});
+  await a.locator('#quizFracWhole').fill('-123');
+  await a.locator('#quizFracNum').fill('007');
+  await a.waitForFunction(()=>mk872ReadDraft()?.view?.fields?.some(f=>f.key==='quizFracNum'&&f.value==='007'));
+  await a.evaluate(()=>mk305FlushWrites());
+  const draft=await a.evaluate(()=>mk872ReadDraft());
+  const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),jwk=publicKey.export({format:'jwk'});
+  const seeded=await a.evaluate(key=>mk306Runtime.start({initialize:true,recoveryIssuerJwk:key}),jwk),id=seeded.selected;
+  const before=await read(a,id),legacy=await source(a);
+  assert.equal(before.profile.activeAttempt.id,draft.attemptId);assert.equal(before.draft,undefined);
+  await a.evaluate(async()=>{window.maintenanceDb=await mk306SyntheticIdb.open();await mk306SyntheticIdb.transition(maintenanceDb,{id:'freeze_recover',freezeId:'recovery_window',expectedEpoch:0,action:'freeze'})});
+  const now=Date.now(),grant={format:'mk306-synthetic-draft-grant-v1',operationId:'restore_draft1',profileId:id,attemptId:draft.attemptId,expectedEpoch:1,expectedRevision:before.revision,freezeId:'recovery_window',issuedAt:now-1000,expiresAt:now+120000,draft};
+  const signed=x=>{const raw=JSON.stringify(x);return {raw,signature:sign('sha256',Buffer.from(raw),{key:privateKey,dsaEncoding:'ieee-p1363'}).toString('hex')}};
+  const submit=(g,options)=>a.evaluate(({g,options})=>mk306Runtime.recoverSignedDraft(g.raw,g.signature,options).then(value=>({value}),e=>({code:e.code||e.name})),{g,options});
+  const envelope=signed(grant);
+  assert.equal((await submit({...envelope,raw:JSON.stringify({...grant,expectedRevision:99})})).code,'RECOVERY_SIGNATURE_INVALID');
+  assert.equal((await submit(signed({...grant,expectedRevision:99}))).code,'REVISION_CONFLICT');
+  assert.equal((await submit(signed({...grant,freezeId:'wrong_window'}))).code,'RECOVERY_FENCE_MISMATCH');
+  assert.equal((await submit(signed({...grant,issuedAt:now-120000,expiresAt:now-1000}))).code,'RECOVERY_GRANT_EXPIRED');
+  assert.equal((await submit(envelope,{abortBeforeCommit:true})).code,'INJECTED_ABORT');
+  assert.deepEqual(await read(a,id),before);
+  const accepted=await submit(envelope);assert.equal(accepted.value.replayed,false);
+  const after=await read(a,id);assert.deepEqual(after.profile,before.profile);
+  assert.deepEqual(after.draft,draft);assert.equal(after.revision,before.revision+1);
+  assert.deepEqual(await a.evaluate(()=>mk872ReadDraft()),draft);
+  assert.equal((await submit(envelope)).value.replayed,true);
+  assert.equal((await submit(signed({...grant,expiresAt:now+100000}))).code,'IDEMPOTENCY_CONFLICT');
+  assert.equal((await submit(signed({...grant,operationId:'restore_draft2',expectedRevision:after.revision}))).code,'RECOVERY_DRAFT_ALREADY_EXISTS');
+  assert.deepEqual(await read(a,id),after);assert.equal(await source(a),legacy);
+  pass('externally signed frozen draft recovery only, exact legacy codec, invalid signature/fence/revision/expiry rejected, atomic abort and replay');
+ }finally{await recovery.close()}
 }).catch(e=>{console.error(e);process.exitCode=1});

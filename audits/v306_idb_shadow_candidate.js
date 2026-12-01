@@ -30,9 +30,13 @@
        !Number.isSafeInteger(p.xp)||p.xp<0)throw fail('INVALID_PROFILE');
    return p;
  };
+ const validRecoveryKey=k=>!!k&&k.kty==='EC'&&k.crv==='P-256'&&
+   typeof k.x==='string'&&typeof k.y==='string'&&/^[A-Za-z0-9_-]{43}$/.test(k.x)&&/^[A-Za-z0-9_-]{43}$/.test(k.y)&&
+   Object.keys(k).sort().join(',')==='crv,kty,x,y';
  const validateSeed=seed=>{
    if(!seed||seed.synthetic!==true||!validId(seed.sourceRevision)||!Array.isArray(seed.profiles)||!seed.profiles.length)throw fail('INVALID_SEED');
    if(seed.legacySourceSha256!==undefined&&(typeof seed.legacySourceSha256!=='string'||!/^[a-f0-9]{64}$/.test(seed.legacySourceSha256)))throw fail('INVALID_SOURCE_DIGEST');
+   if(seed.recoveryIssuerJwk!==undefined&&!validRecoveryKey(seed.recoveryIssuerJwk))throw fail('INVALID_RECOVERY_KEY');
    const ids=new Set();
    for(const p of seed.profiles){checkProfile(p);if(ids.has(p.profileId))throw fail('DUPLICATE_PROFILE');ids.add(p.profileId)}
  };
@@ -74,7 +78,7 @@
      get('meta','authority',existing=>{
        if(existing)throw fail('ALREADY_INITIALIZED');
        for(const p of data.profiles)put('profiles',p.profileId,{revision:0,profile:p});
-       put('meta','authority',{schema:V,sourceRevision:data.sourceRevision,mode:'synthetic-shadow',epoch:0,phase:'open',freezeId:null,...(data.legacySourceSha256?{legacySourceSha256:data.legacySourceSha256}:{})});
+       put('meta','authority',{schema:V,sourceRevision:data.sourceRevision,mode:'synthetic-shadow',epoch:0,phase:'open',freezeId:null,...(data.legacySourceSha256?{legacySourceSha256:data.legacySourceSha256}:{}),...(data.recoveryIssuerJwk?{recoveryIssuerJwk:data.recoveryIssuerJwk}:{})});
        done({initialized:true,count:data.profiles.length});
      });
    });
@@ -354,5 +358,55 @@
      });
    };
  }
- window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply,gate,transition,academic,settings,readSettings,checkpoint,inspectCheckpoint,planRecovery,bindRuntime});
+ // Synthetic, narrowly scoped recovery. A key pinned at explicit test
+ // initialization is trusted; a checkpoint cannot supply its own issuer.
+ // No restoration of balances, inventory, progress, metadata or existing drafts.
+ async function recoverDraft(db,raw,signature,{abortBeforeCommit=false}={}){
+   if(typeof raw!=='string'||raw.length>8*1024*1024||typeof signature!=='string'||!/^[a-f0-9]{128}$/.test(signature))throw fail('INVALID_RECOVERY_GRANT');
+   let grant;try{grant=JSON.parse(raw)}catch(_){throw fail('INVALID_RECOVERY_GRANT')}
+   if(!grant||grant.format!=='mk306-synthetic-draft-grant-v1'||!validId(grant.operationId)||!validId(grant.profileId)||!validId(grant.freezeId)||
+      typeof grant.attemptId!=='string'||!grant.attemptId||grant.attemptId.length>128||
+      !Number.isSafeInteger(grant.expectedEpoch)||grant.expectedEpoch<0||!Number.isSafeInteger(grant.expectedRevision)||grant.expectedRevision<0||
+      !Number.isSafeInteger(grant.issuedAt)||!Number.isSafeInteger(grant.expiresAt)||grant.expiresAt<=grant.issuedAt||grant.expiresAt-grant.issuedAt>300000||
+      Object.keys(grant).sort().join(',')!=='attemptId,draft,expectedEpoch,expectedRevision,expiresAt,format,freezeId,issuedAt,operationId,profileId')throw fail('INVALID_RECOVERY_GRANT');
+   const d=grant.draft;
+   if(!d||d.schema!==2||d.profileId!==grant.profileId||d.attemptId!==grant.attemptId||d.mode!=='block'||
+      d.values?.block?.attemptId!==grant.attemptId||!Array.isArray(d.view?.fields))throw fail('INVALID_RECOVERY_DRAFT');
+   assertJsonLossless(grant);
+   const pinned=await transact(db,['meta'],'readonly',({get,done})=>get('meta','authority',m=>{
+     checkGate(m);if(!validRecoveryKey(m.recoveryIssuerJwk))throw fail('RECOVERY_ISSUER_UNAVAILABLE');done(m.recoveryIssuerJwk);
+   }));
+   const key=await crypto.subtle.importKey('jwk',pinned,{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+   const sig=Uint8Array.from(signature.match(/../g),x=>parseInt(x,16));
+   if(!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,sig,new TextEncoder().encode(raw)))throw fail('RECOVERY_SIGNATURE_INVALID');
+   const receiptKey='recovery:'+grant.operationId;
+   return transact(db,['meta','profiles','receipts'],'readwrite',({get,put,done,abort})=>{
+     get('meta','authority',m=>{
+       checkGate(m);
+       if(JSON.stringify(m.recoveryIssuerJwk)!==JSON.stringify(pinned))throw fail('RECOVERY_ISSUER_CHANGED');
+       get('receipts',receiptKey,old=>{
+         if(old){if(old.fingerprint!==raw)throw fail('IDEMPOTENCY_CONFLICT');done({...old,replayed:true});return}
+         if(m.phase!=='frozen'||m.epoch!==grant.expectedEpoch||m.freezeId!==grant.freezeId)throw fail('RECOVERY_FENCE_MISMATCH');
+         const now=Date.now();if(now<grant.issuedAt||now>=grant.expiresAt)throw fail('RECOVERY_GRANT_EXPIRED');
+         get('profiles',grant.profileId,record=>{
+           if(!record||record.profile?.profileId!==grant.profileId||!Number.isSafeInteger(record.revision)||record.revision<0)throw fail('INVALID_PROFILE_RECORD');
+           if(record.revision!==grant.expectedRevision)throw fail('REVISION_CONFLICT');
+           if(record.draft!==undefined)throw fail('RECOVERY_DRAFT_ALREADY_EXISTS');
+           if(record.profile.activeAttempt?.id!==grant.attemptId||
+              (record.profile.attemptHistory||[]).some(r=>String(r.id)===grant.attemptId&&['finished','abandoned'].includes(r.status)))throw fail('RECOVERY_ATTEMPT_NOT_ACTIVE');
+           get('receipts','attempt:'+grant.profileId+':'+grant.attemptId,completed=>{
+             if(completed)throw fail('ATTEMPT_ALREADY_COMPLETED');
+             if(!Number.isSafeInteger(record.revision+1))throw fail('REVISION_OVERFLOW');
+             const next={...record,revision:record.revision+1,draft:copy(d)};
+             const receipt={fingerprint:raw,operationId:grant.operationId,profileId:grant.profileId,attemptId:grant.attemptId,revision:next.revision,type:'draft.recover',activationAllowed:false};
+             put('profiles',grant.profileId,next);put('receipts',receiptKey,receipt);
+             if(abortBeforeCommit){abort(fail('INJECTED_ABORT'));return}
+             done({...receipt,replayed:false});
+           });
+         });
+       });
+     });
+   });
+ }
+ window.mk306SyntheticIdb=Object.freeze({open,seed,read,apply,gate,transition,academic,settings,readSettings,checkpoint,inspectCheckpoint,planRecovery,bindRuntime,recoverDraft});
 })();

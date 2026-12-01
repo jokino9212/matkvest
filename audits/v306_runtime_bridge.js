@@ -142,7 +142,7 @@
    mk861OpenChestTransaction=openChest;selectProfile=select;
    window.addEventListener('storage',e=>{if(e.storageArea===localStorage&&rawSource()!==source)blocked=true});
  }
- async function start({initialize=false}={}){
+ async function start({initialize=false,recoveryIssuerJwk}={}){
    if(active)throw fail('ALREADY_ACTIVE');
    if(!mk854HistoryReady||mkV877CorruptProfiles)throw fail('LEGACY_BOOT_NOT_READY');
    if(await mk305FlushWrites()===false)throw fail('LEGACY_BOOT_WRITE_FAILED');
@@ -155,7 +155,7 @@
      const a=clone(state);a.mk306SyntheticName=currentProfile;
      normalizeProfileShopData(a,{syncRewards:false});mk861NormalizeChestProfile(a);
      const b=clone(a);b.profileId='synthetic_other_'+crypto.randomUUID();b.mk306SyntheticName='Синтетический второй ученик';b.coins=50;b.xp=0;
-     await api.seed(db,{synthetic:true,sourceRevision:'isolated_runtime_fixture',legacySourceSha256:initialDigest,profiles:[a,b]});
+     await api.seed(db,{synthetic:true,sourceRevision:'isolated_runtime_fixture',legacySourceSha256:initialDigest,...(recoveryIssuerJwk?{recoveryIssuerJwk}:{}),profiles:[a,b]});
    }
    const snap=JSON.parse((await api.checkpoint(db)).raw);
    const meta=new Map(snap.records.meta).get('authority');
@@ -173,9 +173,21 @@
    source=initialSource;active=true;project(id);installGuard();
    return {selected:id,profiles:[...names],epoch};
  }
+ // Explicit signed recovery in the synthetic runtime only. The maintenance
+ // operator must already have frozen the authority; the bridge does not
+ // authorize the freeze or resume, nor does it accept unsigned imports.
+ async function recoverSignedDraft(raw,signature,options){
+   await tail;assertSource();if(pending.size)throw fail('PENDING_DRAFT');
+   const receipt=await api.recoverDraft(db,raw,signature,options);
+   lastCommitted=clone(receipt);
+   try{cache.set(receipt.profileId,await api.read(db,receipt.profileId));lastError=null;}
+   catch(e){blocked=true;lastError='COMMITTED_PROJECTION_FAILED'}
+   if(rawSource()!==source)blocked=true;
+   return receipt;
+ }
  window.mk306RuntimeActive=()=>active;
  window.mk306RuntimeCaptureDraft=captureDraft;
  window.mk306RuntimeReadDraft=readDraft;
- window.mk306Runtime=Object.freeze({start,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
+ window.mk306Runtime=Object.freeze({start,recoverSignedDraft,flush:()=>tail,read:id=>api.read(db,id),checkpoint:()=>api.checkpoint(db),
    status:()=>({active,blocked,lastError,legacyAttempts,selected,epoch,lastCommitted:clone(lastCommitted),pending:[...pending.values()].map(clone)})});
 })();
