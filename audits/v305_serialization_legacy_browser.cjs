@@ -106,16 +106,40 @@ async function run(page,fallback,width){
   try{const r=await mk861OpenChestTransaction();const out={compensation:r?.compensation,bonus:r?.bonusXp,deltaXp:state.xp-oldXp,deltaCoins:state.coins-oldCoins,deltaBonus:state.chestStats.bonusXp-oldBonus};mk861FinishReveal();return out;}finally{mk861RollRarity=roll;}
  });
  assert.deepEqual(comp,{compensation:true,bonus:0,deltaXp:0,deltaCoins:-100,deltaBonus:0});
- // Force a write failure after the profile collection was written; no partial grant survives.
+ // The authority write is the commit boundary. Test both sides separately.
  const rollback=await page.evaluate(async()=>{
-  const old=deepCopy(state),snapshot=mk861StorageSnapshot(),original=Storage.prototype.setItem,roll=mk861RollRarity;let failed=false;
+  const old=deepCopy(state),authority=localStorage.getItem('mq4_v305_authority'),
+   projection=localStorage.getItem('mq4_profiles'),original=Storage.prototype.setItem,roll=mk861RollRarity;let failures=0;
   mk861RollRarity=()=> 'epic';
-  Storage.prototype.setItem=function(k,v){if(k==='mq4'&&!failed){failed=true;throw new DOMException('test quota','QuotaExceededError')}return original.call(this,k,v)};
-  try{const r=await mk861OpenChestTransaction();return {failed,result:r===null,coins:state.coins===old.coins,xp:state.xp===old.xp,stats:JSON.stringify(state.chestStats)===JSON.stringify(old.chestStats),storage:JSON.stringify(mk861StorageSnapshot())===JSON.stringify(snapshot)};}
+  Storage.prototype.setItem=function(k,v){if(k==='mq4_v305_authority'){failures++;throw new DOMException('test quota','QuotaExceededError')}return original.call(this,k,v)};
+  try{const r=await mk861OpenChestTransaction();return {failed:failures>0,result:r===null,coins:state.coins===old.coins,xp:state.xp===old.xp,stats:JSON.stringify(state.chestStats)===JSON.stringify(old.chestStats),authority:localStorage.getItem('mq4_v305_authority')===authority,projection:localStorage.getItem('mq4_profiles')===projection};}
   finally{Storage.prototype.setItem=original;mk861RollRarity=roll;}
  });
- assert.deepEqual(rollback,{failed:true,result:true,coins:true,xp:true,stats:true,storage:true});
- console.log('V305_COMPENSATION_ROLLBACK_PASS',width,fallback);
+ assert.deepEqual(rollback,{failed:true,result:true,coins:true,xp:true,stats:true,authority:true,projection:true});
+ console.log('V306_PRECOMMIT_ROLLBACK_PASS',width,fallback);
+ const mirror=await page.evaluate(async()=>{
+  const old=deepCopy(state),original=Storage.prototype.setItem,roll=mk861RollRarity;let failed=false;
+  mk861RollRarity=()=> 'epic';
+  Storage.prototype.setItem=function(k,v){if(k==='mq4'&&!failed){failed=true;throw new DOMException('test quota','QuotaExceededError')}return original.call(this,k,v)};
+  try{
+   const r=await mk861OpenChestTransaction();
+   const persisted=JSON.parse(localStorage.getItem('mq4_v305_authority')).profiles[currentProfile];
+   const receipt={failed,accepted:!!r,compensation:!!r?.compensation,coins:state.coins,deltaCoins:state.coins-old.coins,
+    xp:state.xp,deltaXp:state.xp-old.xp,opened:state.chestStats.totalOpened,deltaOpened:state.chestStats.totalOpened-old.chestStats.totalOpened,
+    id:r?.rewardId,type:r?.type,owned:!!r&&mk861OwnsInProfile(persisted,r.type,r.rewardId),
+    durable: persisted.coins===state.coins&&persisted.xp===state.xp&&persisted.chestStats.totalOpened===state.chestStats.totalOpened};
+   mk861FinishReveal();return receipt;
+  }finally{Storage.prototype.setItem=original;mk861RollRarity=roll;}
+ });
+ assert.equal(mirror.failed,true);assert.equal(mirror.accepted,true);assert.equal(mirror.compensation,false);
+ assert.equal(mirror.deltaCoins,-200);assert.equal(mirror.deltaXp,40);assert.equal(mirror.deltaOpened,1);assert.equal(mirror.owned,true);assert.equal(mirror.durable,true);
+ await page.reload();await page.waitForFunction(()=>mk854HistoryReady);
+ const afterMirror=await read(page);
+ assert.equal(afterMirror.coins,mirror.coins);assert.equal(afterMirror.xp,mirror.xp);
+ assert.equal(afterMirror.stats.totalOpened,mirror.opened);assert(afterMirror.inv[mirror.type].includes(mirror.id));
+ await page.evaluate(async()=>{save();await mk305FlushWrites()});
+ const replay=await read(page);assert.equal(replay.coins,mirror.coins);assert.equal(replay.xp,mirror.xp);assert.equal(replay.stats.totalOpened,mirror.opened);
+ console.log('V306_POSTCOMMIT_MIRROR_FAILURE_PASS',width,fallback);
 }
 withMatkvestBrowser(async(browser,url)=>{
  globalThis.testUrl=url;
