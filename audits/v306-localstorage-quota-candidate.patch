@@ -1,0 +1,111 @@
+--- a/index.html
++++ b/index.html
+@@ -9941,6 +9941,21 @@
+  localStorage.setItem(MK305_LEGACY_QUARANTINE+crypto.randomUUID(),raw);
+  try{rewardPop("Данные старой вкладки сохранены отдельно. Обновите старую вкладку.");mk305ShowLegacyRescue()}catch(_){}
+ }
++// v306-quota: only compatibility checkpoints may be evicted on quota failure.
++function mk306IsQuotaError(error){
++ return error?.name==="QuotaExceededError"||error?.name==="NS_ERROR_DOM_QUOTA_REACHED";
++}
++function mk306WriteAuthorityWithQuotaFallback(doc){
++ for(;;){
++  try{localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));return}
++  catch(error){
++   if(!mk306IsQuotaError(error)||!doc.history.length)throw error;
++   // This is a draft document, not the previously persisted authority.
++   // Never trim current profiles, consumed IDs, pending events, or quarantine.
++   doc.history.shift();
++  }
++ }
++}
+ function mk305PublishProfiles(next,{consumed=null,reconciledRaw=null,replacement=false}={}){
+  let old;
+  try{old=mk305ReadAuthority()}catch(e){
+@@ -9964,17 +9979,21 @@
+  }
+  const clean=mk305Clone(next);
+  for(const p of Object.values(clean))delete p[MK305_LEGACY_REV];
++ // Idempotent replay after a crash must not create another full checkpoint.
++ const nextConsumed=replacement?[]:(consumed||old.consumed).slice(-256);
++ if(!replacement&&old.revision!==null&&previous===mk305LegacyProjection(old)&&
++    mk305Same(clean,old.profiles)&&mk305Same(nextConsumed,old.consumed))return;
+  const history=replacement?[]:[...old.history,{revision:old.revision,profiles:old.profiles}].slice(-16);
+  // The bounded compatibility window never compromises the protected current state.
+  // Older or ambiguous legacy snapshots are quarantined instead of guessed.
+  while(history.length&&JSON.stringify(history).length>1024*1024)history.shift();
+  const doc={schema:1,revision:crypto.randomUUID(),profiles:clean,history,
+-  consumed:replacement?[]:(consumed||old.consumed).slice(-256)};
++  consumed:nextConsumed};
+  const projected=mk305LegacyProjection(doc);
+  // Write the compatibility projection first, then commit the authoritative record.
+  // If the latter fails, restore only our own projection; never roll back a third-party write.
+  localStorage.setItem("mq4_profiles",projected);
+- try{localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc))}
++ try{mk306WriteAuthorityWithQuotaFallback(doc)}
+  catch(e){
+   if(localStorage.getItem("mq4_profiles")===projected){
+    try{if(previous===null)localStorage.removeItem("mq4_profiles");else localStorage.setItem("mq4_profiles",previous)}catch(_){}
+@@ -11279,7 +11298,32 @@
+  }catch(e){}
+ }
+ let lastStorageErrorAt=0;
++// This is an explicit rescue export, NOT an automatic import/merge.
++// Keep it available while the tab is alive, even when localStorage is full.
++function mk306QuotaRescueData(){
++ const snapshots=[];
++ for(const key of Object.keys(localStorage)){
++  if(key==="mq4"||key.startsWith("mq4_")||key==="mk_v877_corrupt_profiles_rescue"||key===APP_SETTINGS_KEY){
++   snapshots.push({key,raw:localStorage.getItem(key)});
++  }
++ }
++ return {format:"matkvest_quota_rescue_v1",automaticImport:false,capturedAt:new Date().toISOString(),
++  snapshots,currentProfile,volatileProfiles:mk305Clone(profiles),volatileState:mk305Clone(state),volatileBaseline:mk305Clone(mk305LocalProfiles)};
++}
++function mk306ShowQuotaRescue(){
++ if(!document.body){document.addEventListener("DOMContentLoaded",mk306ShowQuotaRescue,{once:true});return}
++ if(document.getElementById("mk306-quota-rescue"))return;
++ const host=document.createElement("aside");host.id="mk306-quota-rescue";
++ host.setAttribute("role","alert");
++ host.style.cssText="position:fixed;left:8px;right:8px;bottom:8px;z-index:2147483647;padding:12px;background:#fff0e5;color:#641e10;border:2px solid #b23c18;border-radius:10px;font:14px/1.45 system-ui;max-width:760px;margin:auto";
++ const message=document.createElement("div");
++ message.textContent="Хранилище переполнено. Часть изменений могла остаться только в памяти вкладки. Не закрывайте и не обновляйте страницу, не очищайте данные сайта. Сохраните аварийную копию и прекратите занятия до восстановления.";
++ const button=document.createElement("button");button.type="button";button.className="btn";button.textContent="Скачать аварийную копию";
++ button.onclick=()=>{try{downloadJsonObject(mk306QuotaRescueData(),"МатКвест - аварийная копия.json")}catch(error){message.textContent="Не удалось подготовить копию. Не закрывайте вкладку. "+String(error?.name||"Ошибка")}};
++ host.append(message,button);document.body.appendChild(host);
++}
+ function reportStorageError(error,notify=false){
++ if(mk306IsQuotaError(error)){try{mk306ShowQuotaRescue()}catch(_){}}
+  try{console.error("МатКвест: не удалось сохранить данные в localStorage",error)}catch(e){}
+  if(notify&&Date.now()-lastStorageErrorAt>4000){
+    lastStorageErrorAt=Date.now();
+@@ -26742,20 +26786,22 @@
+ }
+ function mk861CommitProfileState(next){
+  if(mkV877CorruptProfiles||!mk305InsideWrite)return false;
+- const oldState=state,oldProfiles=profiles,snapshot=mk861StorageSnapshot();
++ let nextProfiles;
+  try{
+   normalizeProfileShopData(next,{syncRewards:false});mk861NormalizeChestProfile(next);ensureProfileIdentity(next,{touch:true});
+-  const nextProfiles={...profiles,[currentProfile]:next};
++  nextProfiles={...profiles,[currentProfile]:next};
++  // The protected authority is the commit boundary. Its writer handles projection rollback.
+   mkV877ProtectedSet("mq4_profiles",JSON.stringify(nextProfiles));
+-  mkV877ProtectedSet("mq4_current_profile",currentProfile);
+-  mkV877ProtectedSet("mq4",JSON.stringify(next));
+-  profiles=nextProfiles;state=next;stats();return true;
+  }catch(e){
+-  state=oldState;profiles=oldProfiles;
+-  try{mk861RestoreStorageSnapshot(snapshot);mk305LocalProfiles=mk305ReadProfiles()}catch(_rollbackError){}
+   try{reportStorageError(e,true)}catch(_reportError){}
+   return false;
+  }
++ // An optional legacy mirror or renderer failure must not undo a committed reward.
++ profiles=nextProfiles;state=next;
++ try{mkV877ProtectedSet("mq4_current_profile",currentProfile)}catch(e){try{reportStorageError(e,false)}catch(_){}}
++ try{mkV877ProtectedSet("mq4",JSON.stringify(next))}catch(e){try{reportStorageError(e,false)}catch(_){}}
++ try{stats()}catch(e){try{console.error("МатКвест: награда сохранена, ошибка отображения",e)}catch(_){}}
++ return true;
+ }
+ function mk861OpenChestTransaction(){return mk305WithProfileTransaction(mk305OpenChestLocked)}
+ function mk305OpenChestLocked(){
