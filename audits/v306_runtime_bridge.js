@@ -38,6 +38,44 @@
      if(Array.isArray(p.attemptHistory)&&p.attemptHistory.some(r=>String(r.id)===d.attemptId&&r.status==='finished'))throw fail('ATTEMPT_ALREADY_COMPLETED');
      record.draft=clone(d);return {record,result:{attemptId:d.attemptId,updatedAt:d.updatedAt}};
    }
+   if(op.type.startsWith('shop.')){
+     // Supported categories only; stickers/collector achievement and badge
+     // toggling remain blocked until their additional lifecycle is integrated.
+     const {type,id}=op.payload;
+     const slots={avatars:'avatar',frames:'frame',pets:'pet',titles:'title',backgrounds:'background',accessories:'accessory',effects:'effect'};
+     if(Object.keys(op.payload).sort().join(',')!=='id,type'||!Object.hasOwn(slots,type)||typeof id!=='string')throw fail('UNSUPPORTED_SHOP_ITEM');
+     normalizeProfileShopData(p,{syncRewards:false});mk861NormalizeChestProfile(p);mk865NormalizeSaleProfile(p);
+     const item=catalogItem(type,id),owned=p.inventory[type]?.includes(id);
+     if(!item||item.retiredPet||type==='avatars'&&mk873IsArchivedAvatar(id))throw fail('UNAVAILABLE_ITEM');
+     if(op.type==='shop.buy'){
+       if(owned||item.rewardOnly||!Number.isSafeInteger(item.price)||item.price<=0)throw fail('ITEM_NOT_PURCHASABLE');
+       if(levelFor(p.xp)<item.level)throw fail('LEVEL_REQUIRED');
+       if(p.coins<item.price)throw fail('INSUFFICIENT_COINS');
+       const ever=mk865WasEverOwned(p,type,id),old=mk865Acquisition(p,type,id);
+       p.coins-=item.price;p.inventory[type]=[...(p.inventory[type]||[]),id];
+       p.shopStats.spent+=item.price;if(!ever)p.shopStats.purchases++;
+       mk865SetAcquisition(p,type,id,'store',item.price,Math.max(Date.now(),Number(old?.purchaseTimestamp||0)+1,Number(old?.soldTimestamp||0)+1),{soldTimestamp:null,lastRefundRate:null,lastRefundCoins:null});
+       p.equipped[slots[type]]=id;
+     }else if(op.type==='shop.equip'){
+       if(!owned)throw fail('ITEM_NOT_OWNED');
+       p.equipped[slots[type]]=id;
+     }else if(op.type==='shop.sellChest'){
+       if(!owned)throw fail('ITEM_NOT_OWNED');
+       const e=mk865SellEligibility(type,id,p);
+       if(!e.ok||!e.chest)throw fail('CHEST_SALE_NOT_ELIGIBLE');
+       const key=mk865ItemKey(type,id),refund=e.refundNow,soldAt=Math.max(Date.now(),Number(e.acq.purchaseTimestamp||0));
+       if(!Number.isSafeInteger(refund)||refund<0)throw fail('INVALID_REFUND');
+       p.inventory[type]=p.inventory[type].filter(x=>x!==id);mk865FallbackAfterSale(type,id,p);
+       p.coins+=refund;p.shopStats.sales=Number(p.shopStats.sales||0)+1;p.shopStats.refundedCoins=Number(p.shopStats.refundedCoins||0)+refund;
+       const rec=p.acquisitionMetadata[key];rec.soldTimestamp=soldAt;rec.lastRefundRate=0.5;rec.lastRefundCoins=refund;
+       const sale={transactionId:'chest-sale:'+key+':'+rec.purchaseTimestamp,type,id,itemName:e.item.name,source:'chest',paidPrice:0,referencePrice:e.referencePrice,purchaseTimestamp:rec.purchaseTimestamp,soldAt,refundRate:0.5,refundCoins:refund};
+       p.saleHistory=[...(p.saleHistory||[]),sale].slice(-MK865_SALE_HISTORY_LIMIT);
+       mk865RememberEverOwned(p,type,id);ensureProfileIdentity(p,{touch:true});
+       return {record,result:{...sale,coinsAfter:p.coins}};
+     }else throw fail('UNINTEGRATED_RUNTIME_COMMAND');
+     ensureProfileIdentity(p,{touch:true});
+     return {record,result:{type,id,coinsAfter:p.coins}};
+   }
    if(op.type!=='chest.open')throw fail('UNINTEGRATED_RUNTIME_COMMAND');
    if(Object.keys(op.payload).length)throw fail('INVALID_CHEST_PAYLOAD');
    normalizeProfileShopData(p,{syncRewards:false});mk861NormalizeChestProfile(p);
@@ -76,7 +114,7 @@
      if(type==='draft.capture'&&pending.get(id)?.sequence===n)pending.delete(id);
      try{
        const latest=await api.read(db,id);cache.set(id,latest);
-       if(selected===id&&type==='chest.open')project(id);
+       if(selected===id&&type!=='draft.capture')project(id);
        if(rawSource()!==source){blocked=true;lastError='HISTORICAL_SOURCE_CHANGED'}
        else lastError=null;
      }catch(e){blocked=true;lastError='COMMITTED_PROJECTION_FAILED';}
@@ -113,6 +151,23 @@
      }
    }catch(e){lastError=e.code||e.name||String(e);MK861_CHEST_TRANSACTION_LOCK=false;return null}
  }
+ async function shopCommand(command,type,id,options={}){
+   if(!active)return null;
+   const owner=selected;
+   try{
+     if(mk872HasActiveLearning())throw fail('ACTIVE_LESSON');
+     const {promise}=enqueue(owner,command,{type,id}),receipt=await promise;
+     const result={...receipt.result,committed:true,operationId:receipt.operationId};
+     if(selected!==owner||blocked)return {...result,presentationPending:true};
+     try{
+       stats();
+       if(command==='shop.sellChest'){mk865CloseSaleOverlay();if(modal.querySelector('.mk861-reveal'))mk861FinishReveal();rewardPop('Продано: +'+result.refundCoins+' 🪙');}
+       else rewardPop(command==='shop.buy'?'Предмет куплен':'Оформление профиля изменено');
+       if(options.fromCollection)openCollection();else openShop(type);
+       return result;
+     }catch(e){blocked=true;lastError='COMMITTED_RENDER_FAILED';return {...result,presentationPending:true}}
+   }catch(e){lastError=e.code||e.name||String(e);return null}
+ }
  async function select(i){
    await tail;assertSource();
    const name=window._profileNames?.[i],id=[...names].find(([,v])=>v===name)?.[0];
@@ -140,6 +195,9 @@
    mkV877WriteReplacement=deny;mk305WithProfileTransaction=async()=>{lastError='UNINTEGRATED_LEGACY_TRANSACTION';return null};
    save=deny;persistSilently=deny;
    mk861OpenChestTransaction=openChest;selectProfile=select;
+   buyShopItem=(type,id)=>shopCommand('shop.buy',type,id);
+   equipShopItem=(type,id,options)=>shopCommand('shop.equip',type,id,options);
+   mk865SellItem=(type,id,rate)=>Number(rate)===0.5?shopCommand('shop.sellChest',type,id):null;
    window.addEventListener('storage',e=>{if(e.storageArea===localStorage&&rawSource()!==source)blocked=true});
  }
  async function start({initialize=false,recoveryIssuerJwk}={}){

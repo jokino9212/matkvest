@@ -73,6 +73,42 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.deepEqual(await checkpoint(a),snapshot);
   pass('historical same-origin localStorage drift blocks typed commits and persistent source binding rejects reactivation');
  }finally{await ctx.close()}
+ // Actual shop callbacks, with catalog validation and durable purchase/sale receipts.
+ const shop=await browser.newContext({serviceWorkers:'block'});
+ try{
+  const a=await boot(shop,address);
+  await a.evaluate(()=>{state.coins=10000;state.xp=10000;save();return mk305FlushWrites()});
+  const seeded=await init(a,true),id=seeded.selected,other=seeded.profiles.find(([x])=>x!==id)[0];
+  const before=await read(a,id),untouched=await read(a,other),legacy=await source(a);
+  const items=await a.evaluate(()=>SHOP_CATALOG.avatars.filter(x=>!x.rewardOnly&&!mk873IsArchivedAvatar(x.id)&&x.price>0&&x.level<=levelFor(state.xp)&&!state.inventory.avatars.includes(x.id)).slice(0,2).map(x=>({id:x.id,price:x.price})));
+  assert.equal(items.length,2);
+  const bought=await a.evaluate(item=>buyShopItem('avatars',item.id),items[0]);
+  assert.equal(bought.committed,true);
+  const boughtState=await read(a,id);assert.equal(boughtState.profile.coins,before.profile.coins-items[0].price);
+  assert(boughtState.profile.inventory.avatars.includes(items[0].id));assert.equal(boughtState.profile.equipped.avatar,items[0].id);
+  assert.equal(await a.evaluate(item=>buyShopItem('avatars',item.id),items[0]),null);
+  assert.deepEqual(await read(a,id),boughtState);
+  const unowned=await a.evaluate(item=>equipShopItem('avatars',item.id),items[1]);assert.equal(unowned,null);
+  assert.deepEqual(await read(a,id),boughtState);
+  const second=await a.evaluate(item=>buyShopItem('avatars',item.id),items[1]);assert.equal(second.committed,true);
+  const equip=await a.evaluate(item=>equipShopItem('avatars',item.id),items[0]);assert.equal(equip.committed,true);
+  const equipped=await read(a,id);assert.equal(equipped.profile.equipped.avatar,items[0].id);
+  assert.equal(equipped.profile.coins,before.profile.coins-items[0].price-items[1].price);
+  assert.equal(await a.evaluate(item=>mk865SellItem('avatars',item.id,.5),items[0]),null,'Store item not eligible for chest sale');
+  assert.deepEqual(await read(a,id),equipped);
+  pass('real shop purchase and equip callbacks use catalog and receipts; duplicate buy, unowned equip and store chest-sale denied');
+  const opened=await a.evaluate(()=>mk861OpenChestTransaction());assert(opened?.committed&&opened.rewardId);
+  const reward=await a.evaluate(r=>{const e=mk865SellEligibility(r.type,r.rewardId,state);return {type:r.type,id:r.rewardId,refund:e.refundNow,ok:e.ok,chest:e.chest}},opened);
+  assert.equal(reward.ok,true);assert.equal(reward.chest,true);
+  const preSale=await read(a,id);
+  const sold=await a.evaluate(r=>mk865SellItem(r.type,r.id,.5),reward);assert.equal(sold.committed,true);
+  const final=await read(a,id);assert.equal(final.profile.coins,preSale.profile.coins+reward.refund);
+  assert(!final.profile.inventory[reward.type].includes(reward.id));
+  assert.equal(final.profile.saleHistory.filter(x=>x.transactionId===sold.transactionId).length,1);
+  assert.equal(await a.evaluate(r=>mk865SellItem(r.type,r.id,.5),reward),null);
+  assert.deepEqual(await read(a,id),final);assert.deepEqual(await read(a,other),untouched);assert.equal(await source(a),legacy);
+  pass('actual chest-sale callback preserves refund and acquisition receipt exactly once, profile isolation and legacy bytes');
+ }finally{await shop.close()}
  // Separate context: a renderer fault after commit must not permit a second debit.
  const presentation=await browser.newContext({serviceWorkers:'block'});
  try{
