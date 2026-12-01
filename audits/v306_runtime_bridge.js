@@ -43,13 +43,17 @@
  function makeLearningQuestion(p,b){
    const before=new Set(b.usedSignatures);
    const question=inLearningContext(p,b,()=>freshQuiz(b.key));
-   if(!question||question.answerMode!=='fraction'||!question.answerRat||!Number.isSafeInteger(question.answerRat.n)||!Number.isSafeInteger(question.answerRat.d)||question.answerRat.d<=0||!question._signature||before.has(question._signature))throw fail('QUESTION_GENERATION_FAILED');
+   if(!question||!['fraction','number'].includes(question.answerMode)||!question.answerRat||!Number.isSafeInteger(question.answerRat.n)||!Number.isSafeInteger(question.answerRat.d)||question.answerRat.d<=0||!question._signature||before.has(question._signature)){
+     console.error('V306_GENERATOR_REJECTED',JSON.stringify({mode:question?.answerMode,rat:question?.answerRat,signature:question?._signature,duplicate:before.has(question?._signature),topic:b.key,done:b.done}));
+     throw fail('QUESTION_GENERATION_FAILED');
+   }
    const signature=question.sig||question._signature;
    b.currentItem={itemId:newAttemptItemId(),index:b.items.length+1,startedAt:Date.now(),checks:[],finalCorrect:false,firstTry:false,skipped:false,kind:'quiz',label:quizTitleForId(b.key),prompt:quizAttemptPrompt(question),correctAnswer:correctChoicePlain(question),correctAnswerHtml:question.correctHtml||null,answerMode:question.answerMode,explanation:question.ex||'',grade:5,topicId:'frac_to_mixed',sourceTopicId:question.sourceTopicId||'frac_to_mixed',questionSignature:signature,questionSubtype:g3QuestionSubtype(question)||null,rewardState:mk855NewRewardState(signature)};
    b.lastAnswerReward={xp:0,coins:0,bonus:''};
    return clone(question);
  }
  function fieldsFor(question,raw={},ok=false,bad=false){
+   if(question.answerMode==='number')return [{key:'quizInput',value:typeof raw==='string'?raw:'',good:ok,ok:false,bad}];
    const den=question.stage18FixedDenominator;
    return [['quizFracWhole',raw.whole||''],['quizFracNum',raw.numerator||''],['quizFracDen',raw.denominator||String(den||'')]].map(([key,value])=>({key,value,good:ok,ok:false,bad}));
  }
@@ -76,7 +80,9 @@
    }
    if(op.type!=='learning.check'||Object.keys(pl).sort().join(',')!=='attemptId,itemId,raw'||!b.currentItem||b.finished||d.values.answered||b.currentItem.itemId!==pl.itemId)throw fail('ANSWER_NOT_ALLOWED');
    const raw=pl.raw;
-   if(!raw||Object.keys(raw).sort().join(',')!=='denominator,numerator,stage18Fraction,whole'||raw.stage18Fraction!==true||['whole','numerator','denominator'].some(k=>typeof raw[k]!=='string'||raw[k].length>100)||question.stage18FixedDenominator&&raw.denominator!==String(question.stage18FixedDenominator))throw fail('INVALID_ANSWER');
+   if(question.answerMode==='number'){
+     if(typeof raw!=='string'||!raw.trim()||raw.length>100)throw fail('INVALID_ANSWER');
+   }else if(!raw||Object.keys(raw).sort().join(',')!=='denominator,numerator,stage18Fraction,whole'||raw.stage18Fraction!==true||['whole','numerator','denominator'].some(k=>typeof raw[k]!=='string'||raw[k].length>100)||question.stage18FixedDenominator&&raw.denominator!==String(question.stage18FixedDenominator))throw fail('INVALID_ANSWER');
    const ev=inLearningContext(p,b,()=>quizInputEvaluation(question,raw));
    if(!ev.valid)throw fail('INVALID_ANSWER');
    const item=b.currentItem,rs=item.rewardState,check={answer:ev.studentText,correct:!!ev.ok,details:ev.ok?[]:[ev.detail]},key=attemptCheckKey(check);

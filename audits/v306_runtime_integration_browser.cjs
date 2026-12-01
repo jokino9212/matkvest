@@ -4,7 +4,7 @@ const {generateKeyPairSync,sign}=require('node:crypto');
 const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
 const pass=x=>console.log('V306_RUNTIME_PASS '+x);
 async function boot(ctx,address){
- const p=await ctx.newPage();p.on('pageerror',e=>console.log('V306_RUNTIME_PAGE_ERROR',String(e)));
+ const p=await ctx.newPage();p.on('pageerror',e=>console.log('V306_RUNTIME_PAGE_ERROR',String(e)));p.on('console',m=>{if(m.text().startsWith('V306_GENERATOR_REJECTED'))console.log(m.text())});
  await p.addInitScript(()=>sessionStorage.setItem('mk306_runtime_fixture','synthetic'));
  await p.goto(address);await p.waitForFunction(()=>mk854HistoryReady&&typeof mk306Runtime?.start==='function');
  await p.waitForLoadState('load');await p.evaluate(()=>mk305FlushWrites());
@@ -281,11 +281,19 @@ withMatkvestBrowser(async(browser,url)=>{
   const first=await read(a,id),attempt=first.profile.activeAttempt.id,total=first.profile.activeAttempt.total;
   assert.equal(first.draft.attemptId,attempt);assert.equal(first.profile.activeAttempt.currentItem.itemId,started.itemId);
   const solution=()=>a.evaluate(()=>{
-   const {n,d}=q.answerRat,den=Number(document.getElementById('quizFracDen').value),whole=Math.floor(n/d);
-   return {quizFracWhole:String(whole),quizFracNum:String((n-whole*d)*den/d)};
+   const {n,d}=q.answerRat;
+   if(q.answerMode==='number')return {quizInput:d===1?String(n):String(n/d)};
+   const den=q.stage18FixedDenominator||d,whole=Math.floor(n/d);
+   if(q.stage18ConversionType==='improper'||q.stage18AnswerForm?.kind==='improper')return {quizFracNum:String(n*den/d),quizFracDen:String(den)};
+   if(q.stage18AnswerForm?.kind==='exact')return {quizFracWhole:'',quizFracNum:String(q.stage18AnswerForm.n),quizFracDen:String(q.stage18AnswerForm.d)};
+   if(d===1&&!q.stage18FixedDenominator)return {quizFracWhole:String(n),quizFracNum:'',quizFracDen:''};
+   const fields={quizFracWhole:String(whole),quizFracNum:String((n-whole*d)*den/d)};
+   if(!q.stage18FixedDenominator)fields.quizFracDen=String(den);
+   return fields;
   });
-  const fill=async values=>{for(const [key,value] of Object.entries(values))await a.locator('#'+key).fill(value);await a.evaluate(()=>mk306Runtime.flush())};
+  const fill=async values=>{for(const [key,value] of Object.entries(values)){const input=a.locator('#'+key);if(await input.getAttribute('readonly')!==null){assert.equal(await input.inputValue(),value);continue}await input.fill(value)}await a.evaluate(()=>mk306Runtime.flush());};
   const correct=await solution();
+  assert(Object.hasOwn(correct,'quizFracWhole'),'First exercise must use mixed-number fields');
   await fill({...correct,quizFracWhole:String(Number(correct.quizFracWhole)+10)});
   await a.locator('#quizCheck').click();
   try{await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='learning.check',{},{timeout:5000})}
@@ -309,13 +317,14 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(repaired.profile.activeAttempt.done,1);assert.equal(repaired.profile.activeAttempt.correct,0);
   assert.equal(repaired.profile.activeAttempt.items[0].firstTry,false);
   assert.equal(await a.evaluate(()=>checkQuizInput()),null);
-  const signatures=new Set([repaired.draft.values.q._signature]);
+  const signatures=new Set([repaired.draft.values.q._signature]),modes=new Set([repaired.draft.values.q.answerMode]);
   for(let i=1;i<total;i++){
    await a.locator('#quizNext').click();
    try{await a.locator('#quizCheck').waitFor({timeout:5000})}
    catch(e){console.error('V306_LEARNING_NEXT_DIAGNOSTICS',JSON.stringify(await a.evaluate(()=>{const s=mk306Runtime.status();return {blocked:s.blocked,lastError:s.lastError,lastCommitted:s.lastCommitted&&{type:s.lastCommitted.type,result:s.lastCommitted.result},answered,finished:blockSession?.finished,done:blockSession?.done,currentItem:blockSession?.currentItem?.itemId,signature:q?._signature,feedback:document.getElementById('qfb')?.textContent,next:document.getElementById('quizNext')?.outerHTML,check:document.getElementById('quizCheck')?.outerHTML,handler:quizAdvanceResolved.toString().slice(0,500)}})));throw e}
    const next=await read(a,id);assert.equal(next.profile.activeAttempt.id,attempt);
-   assert(!signatures.has(next.draft.values.q._signature));signatures.add(next.draft.values.q._signature);
+   assert(!signatures.has(next.draft.values.q._signature));signatures.add(next.draft.values.q._signature);modes.add(next.draft.values.q.answerMode);
+   console.log('V306_LEARNING_VARIANT',JSON.stringify({index:i+1,mode:next.draft.values.q.answerMode,signature:next.draft.values.q._signature}));
    await fill(await solution());await a.locator('#quizCheck').click();await a.locator('#quizNext').waitFor();
    const r=await read(a,id);assert.equal(r.profile.activeAttempt.done,i+1);assert.equal(r.profile.activeAttempt.correct,i);
   }
