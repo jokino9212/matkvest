@@ -116,12 +116,24 @@ withMatkvestBrowser(async(browser,url)=>{
   const a=await boot(lifecycle,address),b=await boot(lifecycle,address);
   await a.evaluate(()=>mk305FlushWrites());await b.evaluate(()=>mk305FlushWrites());
   const first=await init(a,true),second=await init(b,false),original=await read(a,first.selected),legacy=await source(a);
-  const create=(page,name)=>page.evaluate(name=>{
-   openProfiles();
-   const input=document.getElementById('newProfileName');if(!input)throw Error('Actual profile input missing');
-   input.value=name;return createProfile();
-  },name);
-  const results=await Promise.all([create(a,'Новый ученик'),create(b,'Новый ученик')]);
+  // Prepare both visible forms before racing their actual callbacks.
+  // Vue may replace the initial fallback input while mounting.
+  for(const p of [a,b]){
+   await p.evaluate(()=>openProfiles());
+   await p.locator('#newProfileName').waitFor({state:'visible'});
+   await p.locator('#newProfileName').fill('Новый ученик');
+  }
+  const create=page=>page.evaluate(()=>{
+   const input=document.getElementById('newProfileName');
+   if(!input)throw Error('Actual profile input missing');
+   input.value='Новый ученик';
+   const checked=nicknameInput854(input.value);
+   if(!checked.ok)throw Error('Fixture nickname rejected: '+JSON.stringify(checked));
+   // Invoke the live handler in the same synchronous task as the input check.
+   return createProfile();
+  });
+  const results=await Promise.all([create(a),create(b)]);
+  console.log('V306_PROFILE_RACE',JSON.stringify({results:results.map(x=>x&&{id:x.profileId,committed:x.committed}),a:await status(a),b:await status(b)}));
   assert.equal(results.filter(x=>x?.committed).length,1);assert.equal(results.filter(x=>x===null).length,1);
   const owner=results[0]?a:b,loser=results[0]?b:a,created=results.find(x=>x?.committed),id=created.profileId;
   assert.equal((await status(loser)).lastError,'PROFILE_NAME_TAKEN');
@@ -134,7 +146,7 @@ withMatkvestBrowser(async(browser,url)=>{
   const renamed=await owner.evaluate(()=>saveProfileEdit854('Новое имя','default'));
   assert.equal(renamed?.committed,true);assert.equal(renamed.profileId,id);assert.equal(renamed.revision,1);
   const after=await read(owner,id);assert.equal(after.profile.mk306SyntheticName,'Новое имя');assert.equal(after.profile.coins,fresh.profile.coins);
-  assert.equal(await owner.evaluate(()=>saveProfileEdit854('Синтетический второй ученик','default')),null);
+  assert.equal(await owner.evaluate(name=>saveProfileEdit854(name,'default'),original.profile.mk306SyntheticName),null);
   assert.equal((await status(owner)).lastError,'PROFILE_NAME_TAKEN');
   assert.deepEqual(await read(owner,id),after);
   assert.equal(await owner.evaluate(id=>{try{deleteProfileById(id);return null}catch(e){return e.code}},id),'LEGACY_WRITE_DISABLED_IN_SYNTHETIC_RUNTIME');
