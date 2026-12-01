@@ -553,6 +553,11 @@ withMatkvestBrowser(async(browser,url)=>{
    await a.evaluate(()=>{state.xp=10000;save();return mk305FlushWrites()});
    const seeded=await init(a,true),id=seeded.selected,other=seeded.profiles.find(([pid])=>pid!==id)[0],untouched=await read(a,other),legacy=await source(a);
    await a.evaluate(grade=>openGrade(grade),grade);
+   const nav=[];
+   const cdp=await ctx.newCDPSession(a);await cdp.send('Page.enable');
+   cdp.on('Page.frameRequestedNavigation',e=>{nav.push({kind:'requested',reason:e.reason,url:e.url});console.log('V306_WRITTEN_NAV_REQUEST',JSON.stringify({grade,topic,reason:e.reason,url:e.url}))});
+   cdp.on('Page.frameNavigated',e=>{if(!e.frame.parentId){nav.push({kind:'document',url:e.frame.url});console.log('V306_WRITTEN_NAV_DOCUMENT',JSON.stringify({grade,topic,url:e.frame.url}))}});
+   if(grade===3){await a.evaluate(topic=>openG3Topic('g3:'+topic),topic);await a.waitForFunction(topic=>mk854Route().screen==='topic'&&rawCourseId(mk854Route().topicId)===topic,topic);}
    const started=await a.evaluate(({grade,topic})=>grade===3?startG3QuizStage('g3:'+topic,0):topic==='table'?startTableStage(0):startColumnStage(topic.split(':')[1],0),{grade,topic});
    assert.equal(started?.committed,true,JSON.stringify(await status(a)));
    const table=topic==='table',primary=table?'#tablePrimary':'#columnPrimary',skip=table?'#tableSkip':'#columnSkip',host=table?'#tstage':'#stage';
@@ -591,6 +596,7 @@ withMatkvestBrowser(async(browser,url)=>{
    await a.locator(primary).click();await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='stage.complete');
    await a.evaluate(()=>mk306Runtime.flush());const final=await read(a,id);
    assert.equal(final.profile.activeAttempt,null);assert.equal(final.draft,undefined);assert.equal(final.profile.attemptHistory.filter(r=>r.id===started.attemptId).length,1);assert.deepEqual(await read(a,other),untouched);assert.equal(await source(a),legacy);
+   assert(!nav.some(e=>e.kind==='document'),JSON.stringify(nav));await cdp.detach();
    console.log('V306_STAGE2_WRITTEN_PASS',JSON.stringify({grade,topic,total}));
   }catch(e){const detail={grade,topic,error:String(e),stack:String(e.stack).slice(0,1200)};writtenFailures.push(detail);console.log('V306_STAGE2_WRITTEN_FAIL',JSON.stringify(detail))}
   finally{await ctx.close()}

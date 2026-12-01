@@ -56,5 +56,17 @@ replace("if(attempt)mk872RequestExerciseSkip(host,newTask);","if(attempt)mk872Re
 replace("if(attempt)mk872RequestExerciseSkip(host,practice);","if(attempt)mk872RequestExerciseSkip(host,window.mk306RuntimeActive?.()?window.mk306RuntimeSkipExercise:practice);")
 replace('feedback.innerHTML=format(reward,item.remediationOutcome);','feedback.innerHTML=item.skipped?skippedQuizFeedback(item.correctAnswerHtml||esc(item.correctAnswer),item.explanation):format(reward,item.remediationOutcome);')
 replace("</body></html>",'<script src="audits/v306_idb_shadow_candidate.js"></script>\n<script src="audits/v306_question_codec.js"></script>\n<script src="audits/v306_runtime_bridge.js"></script>\n</body></html>')
+# The textbook generator bypasses freshCandidate. Its stage-1 graph
+# previously signed only the invariant question text, not the visible line.
+g8=Path("g8-textbook.js")
+g8s=g8.read_text(encoding="utf-8")
+def g8replace(old,new):
+    global g8s
+    if g8s.count(old)!=1: raise SystemExit("Ambiguous textbook anchor: "+repr(old[:100]))
+    g8s=g8s.replace(old,new,1)
+g8replace("const sig=g8Sig(raw,stage,variant,visual?[item.text,JSON.stringify(visual)]:[item.text]);", """const signatureVisual=visual||(raw==='linear_function'&&stage===1&&variant==='graph'?item.graph:null);
+ const sig=g8Sig(raw,stage,variant,signatureVisual?[item.text,JSON.stringify(signatureVisual)]:[item.text]);""")
+g8replace("if(!plan.prompts.includes(prompt)){","if(candidate.sig&&!wasUsedInBlock(candidate.sig)&&!plan.prompts.includes(prompt)){")
+g8.write_bytes(g8s.encode("utf-8"))
 p.write_bytes(s.encode("utf-8"))
 print("V306_ISOLATED_RUNTIME_SHA256",hashlib.sha256(p.read_bytes()).hexdigest())
