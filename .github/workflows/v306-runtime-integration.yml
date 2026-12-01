@@ -7,6 +7,7 @@ on:
       - audits/v306_runtime_bridge.js
       - audits/v306_runtime_materialize.py
       - audits/v306_runtime_integration_browser.cjs
+      - audits/v306_runtime_restart_browser.cjs
       - audits/v306_idb_shadow_candidate.js
 permissions:
   contents: read
@@ -23,6 +24,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Materialize isolated runtime over exact accepted expanded hotfix
+        id: materialize
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           test "$(git rev-parse HEAD:index.html)" = "$(git rev-parse 6eb9b1d12cc49d6c91fe444f531192855022ff3d:index.html)"
@@ -41,3 +43,6 @@ jobs:
           npm install --no-save --no-package-lock playwright@1.56.1
       - name: Actual chest UI and real draft input through typed IndexedDB writer
         run: node audits/v306_runtime_integration_browser.cjs
+      - name: Independent actual application restart and resume
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
+        run: node audits/v306_runtime_restart_browser.cjs
