@@ -7,6 +7,36 @@
  if(location.hostname!=='127.0.0.1'||location.protocol!=='http:'||
     new URLSearchParams(location.search).get('mk306_runtime')!=='synthetic'||
     sessionStorage.getItem('mk306_runtime_fixture')!=='synthetic')return;
+ // A mathematical zero has no direction in a Cartesian vector or line
+ // coefficient. Project only these two known generated model families, before
+ // the lossless question codec. Do not repair arbitrary stored values.
+ const geometryZeroCounts={vectors:0,lines:0};
+ function mathematicalZero(obj,key,family){
+   if(!obj||Object.getPrototypeOf(obj)!==Object.prototype)return;
+   const descriptor=Object.getOwnPropertyDescriptor(obj,key);
+   if(descriptor&&Object.hasOwn(descriptor,'value')&&Object.is(descriptor.value,-0)){
+     Object.defineProperty(obj,key,{...descriptor,value:0});geometryZeroCounts[family]++;
+   }
+ }
+ function projectGeneratedGeometry(id,question){
+   if(id==='g6:parallel_perpendicular'){
+     const vectors=question?.visual?.data?.vectors;
+     if(Array.isArray(vectors))for(const vector of vectors)for(const axis of ['x','y'])mathematicalZero(vector,axis,'vectors');
+   }
+   if(id==='g8:linear_system_graphical'){
+     const model=question?.audit?.model;
+     for(const line of [model?.e1,model?.e2])for(const coefficient of ['a','b','c'])mathematicalZero(line,coefficient,'lines');
+   }
+   return question;
+ }
+ const previousFreshQuiz=freshQuiz;
+ freshQuiz=function(id,...args){return projectGeneratedGeometry(String(id),previousFreshQuiz.call(this,id,...args))};
+ const previousG8Question=window.makeG8Question;
+ if(typeof previousG8Question==='function')window.makeG8Question=function(id,...args){
+   const key=String(id).startsWith('g8:')?String(id):'g8:'+String(id);
+   return projectGeneratedGeometry(key,previousG8Question.call(this,id,...args));
+ };
+ window.mk306GeometryZeroCounts=()=>({...geometryZeroCounts});
  const api=window.mk306SyntheticIdb,clone=x=>structuredClone(x);
  const fail=code=>Object.assign(new Error(code),{code});
  let db,commit,profileCommit,active=false,blocked=false,epoch=null,selected=null,tail=Promise.resolve(),lastError=null,legacyAttempts=0,source=null,sequence=0,lastCommitted=null;
@@ -27,9 +57,10 @@
    profiles=next;currentProfile=names.get(id);state={...EMPTY_STATE,...clone(rec.profile)};
    mk305LocalProfiles=clone(next);selected=id;
  }
- // Narrow actual G5 fraction lifecycle. Synchronous legacy generator/evaluator
- // use explicit temporary transaction context; never invoke legacy save/award.
- const LEARNING_TOPICS=new Set(['frac_to_mixed','mixed_to_frac']);
+ // Ordinary G5 quiz lifecycle: expand by existing topic families, retaining
+ // a closed admission list until their actual UI and reward path is exercised.
+ // Synchronous generators/evaluators run inside a temporary transaction context.
+ const LEARNING_TOPICS=new Set(['frac_to_mixed','mixed_to_frac','division_remainder','expand_brackets','simplify_expressions']);
  const learningKey=id=>'g5:'+id;
  const knownLearning=b=>!!b&&LEARNING_TOPICS.has(b.topicId)&&b.key===learningKey(b.topicId);
  const ownedLearning=record=>record?.learningMode==='g5-fraction-v1';
@@ -46,20 +77,41 @@
    const before=new Set(b.usedSignatures);
    const generated=inLearningContext(p,b,()=>freshQuiz(b.key));
    const {question,mode,omissions}=window.mk306QuestionCodec.encodeGeneratedQuestion(generated);
-   if(!['fraction','number'].includes(mode)||!question._signature||before.has(question._signature)){
+   if(!window.mk306QuestionCodec.modes.includes(mode)||!question._signature||before.has(question._signature)){
      console.error('V306_GENERATOR_REJECTED',JSON.stringify({mode,signature:question?._signature,duplicate:before.has(question?._signature),topic:b.key,done:b.done}));
      throw fail('QUESTION_GENERATION_FAILED');
    }
    if(omissions.length)console.log('V306_QUESTION_WIRE_OPTIONALS',JSON.stringify({mode,paths:omissions}));
    const signature=question.sig||question._signature;
-   b.currentItem={itemId:newAttemptItemId(),index:b.items.length+1,startedAt:Date.now(),checks:[],finalCorrect:false,firstTry:false,skipped:false,kind:'quiz',label:quizTitleForId(b.key),prompt:quizAttemptPrompt(question),correctAnswer:correctChoicePlain(question),correctAnswerHtml:question.correctHtml||null,answerMode:question.answerMode,explanation:question.ex||'',grade:5,topicId:b.topicId,sourceTopicId:question.sourceTopicId||b.topicId,questionSignature:signature,questionSubtype:g3QuestionSubtype(question)||null,rewardState:mk855NewRewardState(signature)};
+   b.currentItem={itemId:newAttemptItemId(),index:b.items.length+1,startedAt:Date.now(),checks:[],finalCorrect:false,firstTry:false,skipped:false,kind:'quiz',label:quizTitleForId(b.key),prompt:quizAttemptPrompt(question),correctAnswer:correctChoicePlain(question),correctAnswerHtml:question.correctHtml||null,answerMode:mode,explanation:question.ex||'',grade:5,topicId:b.topicId,sourceTopicId:question.sourceTopicId||b.topicId,questionSignature:signature,questionSubtype:g3QuestionSubtype(question)||null,rewardState:mk855NewRewardState(signature)};
    b.lastAnswerReward={xp:0,coins:0,bonus:''};
    return clone(question);
  }
  function fieldsFor(question,raw={},ok=false,bad=false){
-   if(question.answerMode==='number')return [{key:'quizInput',value:typeof raw==='string'?raw:'',good:ok,ok:false,bad}];
+   const mode=question.answerMode??'choice',field=(key,value)=>({key,value,good:ok,ok:false,bad});
+   if(mode==='choice')return [];
+   if(mode==='coordinate')return [field('quizInputX',raw.x||''),field('quizInputY',raw.y||'')];
+   if(mode==='remainder')return [field('quizInputQ',raw.q||''),field('quizInputR',raw.r||'')];
+   if(mode!=='fraction')return [field('quizInput',typeof raw==='string'?raw:'')];
    const den=question.stage18FixedDenominator;
-   return [['quizFracWhole',raw.whole||''],['quizFracNum',raw.numerator||''],['quizFracDen',raw.denominator||String(den||'')]].map(([key,value])=>({key,value,good:ok,ok:false,bad}));
+   return [['quizFracWhole',raw.whole||''],['quizFracNum',raw.numerator||''],['quizFracDen',raw.denominator||String(den||'')]].map(([key,value])=>field(key,value));
+ }
+ function evaluateLearningAnswer(question,raw){
+   const mode=question.answerMode??'choice';
+   if(mode==='choice'){
+     if(!Number.isSafeInteger(raw)||raw<0||raw>=question.choices.length)throw fail('INVALID_ANSWER');
+     const picked=question.choices[raw],correct=question.choices.find(c=>String(c.key)===String(question.ans));
+     const studentText=String(choicePlain(picked)),correctText=String(choicePlain(correct)),ok=String(picked.key)===String(question.ans);
+     return {valid:true,ok,studentText,studentHtml:esc(studentText),correctText,correctHtml:question.correctHtml||esc(correctText),detail:'Выбрано: '+studentText+'; правильный ответ: '+correctText};
+   }
+   const bounded=v=>typeof v==='string'&&v.length<=100;
+   if(mode==='fraction'){
+     if(!raw||Object.keys(raw).sort().join(',')!=='denominator,numerator,stage18Fraction,whole'||raw.stage18Fraction!==true||!['whole','numerator','denominator'].every(k=>bounded(raw[k]))||question.stage18FixedDenominator&&raw.denominator!==String(question.stage18FixedDenominator))throw fail('INVALID_ANSWER');
+   }else if(mode==='coordinate'||mode==='remainder'){
+     const keys=mode==='coordinate'?['x','y']:['q','r'];
+     if(!raw||Object.keys(raw).sort().join(',')!==keys.join(',')||!keys.every(k=>bounded(raw[k])))throw fail('INVALID_ANSWER');
+   }else if(!bounded(raw)||!raw.trim())throw fail('INVALID_ANSWER');
+   return quizInputEvaluation(question,raw);
  }
  function buildLearningDraft(p,b,question){
    return {schema:2,profileId:p.profileId,mode:'block',attemptId:b.attemptId,key:b.key,stage:b.stageIndex,updatedAt:Date.now(),title:attemptTitle(b.key),view:{fields:fieldsFor(question),wrongChoices:[],message:''},values:{block:b,qid:b.key,q:question,answered:false,quizPenalty:false,mode:'add',task:null,columnSolved:false,columnPenalty:false,ta:0,tb:0,tableSolved:false,tablePenalty:false,errorWorkGradeFilter:'all',errorWorkStatusFilter:'active',errorWorkTopicFilter:null,weakGradeFilter:'all',weakStatusFilter:'all',controlSetupGrade:4,controlSetupCount:10}};
@@ -85,12 +137,11 @@
    }
    if(op.type!=='learning.check'||Object.keys(pl).sort().join(',')!=='attemptId,itemId,raw'||!b.currentItem||b.finished||d.values.answered||b.currentItem.itemId!==pl.itemId)throw fail('ANSWER_NOT_ALLOWED');
    const raw=pl.raw;
-   if(question.answerMode==='number'){
-     if(typeof raw!=='string'||!raw.trim()||raw.length>100)throw fail('INVALID_ANSWER');
-   }else if(!raw||Object.keys(raw).sort().join(',')!=='denominator,numerator,stage18Fraction,whole'||raw.stage18Fraction!==true||['whole','numerator','denominator'].some(k=>typeof raw[k]!=='string'||raw[k].length>100)||question.stage18FixedDenominator&&raw.denominator!==String(question.stage18FixedDenominator))throw fail('INVALID_ANSWER');
-   const ev=inLearningContext(p,b,()=>quizInputEvaluation(question,raw));
+   const mode=question.answerMode??'choice';
+   const ev=inLearningContext(p,b,()=>evaluateLearningAnswer(question,raw));
    if(!ev.valid)throw fail('INVALID_ANSWER');
    const item=b.currentItem,rs=item.rewardState,check={answer:ev.studentText,correct:!!ev.ok,details:ev.ok?[]:[ev.detail]},key=attemptCheckKey(check);
+   const wrongChoices=mode==='choice'?[...d.view.wrongChoices]:[];
    if(!rs||rs.rewardGranted||!Array.isArray(rs.wrongAnswerKeys)||!Array.isArray(item.checks))throw fail('INVALID_REWARD_STATE');
    if(!ev.ok&&rs.wrongAnswerKeys.includes(key))throw fail('DUPLICATE_ANSWER');
    item.checks.push({at:Date.now(),...check});
@@ -100,7 +151,8 @@
      const want=Math.max(0,Math.min(mk855PenaltyStep(rs.wrongAttempts,false),mk855PenaltyCap(false)-rs.penaltyApplied)),actual=Math.min(want,p.xp);
      rs.penaltyApplied+=actual;p.xp-=actual;p.streak=0;p.mistakes=Number(p.mistakes||0)+1;xp=actual===0?0:-actual;
      d.values.quizPenalty=true;
-     d.view={fields:fieldsFor(question,raw,false,true),wrongChoices:[],message:'Пока неверно. Попробуй ещё раз.'};
+     if(mode==='choice'&&!wrongChoices.includes(raw))wrongChoices.push(raw);
+     d.view={fields:fieldsFor(question,raw,false,true),wrongChoices,message:'Пока неверно. Попробуй ещё раз.'};
    }else{
      rs.rewardGranted=true;const firstTry=rs.wrongAttempts===0,cfg=MK859_REWARD_CONFIG.normal,beforeLevel=levelFor(p.xp);
      p.solved=Number(p.solved||0)+1;
@@ -111,7 +163,7 @@
      item.durationMs=Math.max(0,item.endedAt-item.startedAt);
      b.items.push(item);b.currentItem=null;b.done++;if(firstTry)b.correct++;b.finished=b.done===b.total;
      b.lastAnswerReward={xp,coins,bonus,wrongAttempts:rs.wrongAttempts};
-     d.values.answered=true;d.view={fields:fieldsFor(question,raw,true,false),wrongChoices:[],message:''};
+     d.values.answered=true;d.view={fields:fieldsFor(question,raw,true,false),wrongChoices,message:''};
      recordQuestEvent({type:'answer',item:clone(item),recordKind:b.kind,key:b.key,at:item.endedAt},p);
    }
    d.updatedAt=Date.now();syncLearningAttempt(p,b);ensureProfileIdentity(p,{touch:true});
@@ -346,9 +398,13 @@
  function checkLearningInput(){
    if(!ownedLearning(cache.get(selected))||!blockSession?.currentItem||answered||learningBusy)return null;
    const raw=quizInputRaw(q);
-   const ev=quizInputEvaluation(q,raw);
+   const ev=evaluateLearningAnswer(q,raw);
    if(!ev.valid){const fb=document.getElementById('qfb');if(fb)fb.textContent=ev.message;return null}
    return learningCommand('learning.check',{attemptId:blockSession.attemptId,itemId:blockSession.currentItem.itemId,raw});
+ }
+ function chooseLearning(index){
+   if(!ownedLearning(cache.get(selected))||!blockSession?.currentItem||answered||learningBusy||(q.answerMode??'choice')!=='choice')return null;
+   return learningCommand('learning.check',{attemptId:blockSession.attemptId,itemId:blockSession.currentItem.itemId,raw:index});
  }
  function advanceLearning(){
    if(!ownedLearning(cache.get(selected))||!blockSession||!answered||learningBusy)return null;
@@ -539,7 +595,7 @@
    finishBlock=completeLearningStage;
    const previousRestoreDraft=mk872RestoreDraft;
    mk872RestoreDraft=function(d){if(ownedLearning(cache.get(selected)))return resumeOwnedLearning(d?.attemptId);return previousRestoreDraft(d)};
-   startG5QuizStage=startLearning;checkQuizInput=checkLearningInput;
+   startG5QuizStage=startLearning;checkQuizInput=checkLearningInput;pick=chooseLearning;
    nextQ=advanceLearning;quizAdvanceResolved=advanceLearning;requestQuizSkip=deny;
    buyShopItem=(type,id)=>shopCommand('shop.buy',type,id);
    equipShopItem=(type,id,options)=>shopCommand('shop.equip',type,id,options);

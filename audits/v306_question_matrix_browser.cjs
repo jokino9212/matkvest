@@ -84,6 +84,21 @@ withMatkvestBrowser(async(browser,url)=>{
       for(let stage=0;stage<3;stage++)for(let pos=0;pos<Math.min(3,STAGES[stage].count);pos++)sample(grade,t.id,stage,pos,0,false);
      }
     }
+    // Retain original broad seed/order above. Independently stress the two
+    // implicated mathematical models across every position, difficulty and seed.
+    const before={attempted:report.attempted,encoded:report.encoded};
+    report.geometry={families:[],attempted:0,encoded:0};
+    for(const [grade,id] of [[6,'g6:parallel_perpendicular'],[8,'linear_system_graphical']]){
+     const a=report.attempted,e=report.encoded;
+     for(let stage=0;stage<3;stage++)for(let pos=0;pos<STAGES[stage].count;pos++)for(let repeat=0;repeat<32;repeat++){
+      seed=(seed0+Math.imul(grade*1000+stage*100+pos,2654435761)+repeat)>>>0;
+      sample(grade,id,stage,pos,repeat,false);
+     }
+     report.geometry.families.push({grade,id,attempted:report.attempted-a,encoded:report.encoded-e});
+    }
+    report.geometry.attempted=report.attempted-before.attempted;
+    report.geometry.encoded=report.encoded-before.encoded;
+    report.geometry.projectedZeros=mk306GeometryZeroCounts();
    }finally{Math.random=oldRandom;blockSession=oldBlock;qid=oldQid;state=oldState}
    return report;
   });
@@ -92,6 +107,10 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(Object.keys(report.evaluatorModes).length,9);for(const [mode,r] of Object.entries(report.evaluatorModes))assert(r.correct&&r.wrong&&r.wireParity,JSON.stringify({mode,r}));
   console.log('V306_ALL_EVALUATOR_MODES_PASS '+Object.keys(report.evaluatorModes).join(','));
   assert(report.target.attempted>0);assert.equal(report.target.encoded,report.target.attempted,JSON.stringify(report.target.failures.slice(0,15)));
-  console.log('V306_QUESTION_TARGET_MATRIX_PASS '+report.target.encoded+' conversion cases; broader census is evidence for later integration, not all topics accepted');
+  console.log('V306_QUESTION_TARGET_MATRIX_PASS '+report.target.encoded+' conversion cases');
+  console.log('V306_STAGE2_GEOMETRY_MATRIX',JSON.stringify(report.geometry));
+  assert.equal(report.geometry.encoded,report.geometry.attempted,JSON.stringify(report.failures));
+  assert(report.geometry.projectedZeros.vectors>0,'Historical G6 signed-zero defect not exercised');
+  assert.equal(report.encoded,report.attempted,JSON.stringify(report.failures));
  }finally{await ctx.close()}
 }).catch(e=>{console.error(e);process.exitCode=1});

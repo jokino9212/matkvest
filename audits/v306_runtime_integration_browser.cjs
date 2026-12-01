@@ -391,6 +391,67 @@ withMatkvestBrowser(async(browser,url)=>{
   }finally{await ctx.close()}
  }
  pass('actual two conversion topics all difficulty levels with exact persisted answers and one-time bonuses');
+ // New ordinary topic families through actual choice and typed input UI.
+ // No seeded progress or rewards: all five questions are completed after activation.
+ for(const topic of ['division_remainder','expand_brackets','simplify_expressions']){
+  const ctx=await browser.newContext({serviceWorkers:'block'});
+  try{
+   const a=await boot(ctx,address),seeded=await init(a,true),id=seeded.selected;
+   const initial=await read(a,id),legacy=await source(a),other=seeded.profiles.find(([pid])=>pid!==id)[0],untouched=await read(a,other);
+   await a.evaluate(()=>openGrade(5));
+   const started=await a.evaluate(topic=>startG5QuizStage(topic,0),topic);
+   assert.equal(started?.committed,true,JSON.stringify({topic,status:await status(a)}));
+   const total=(await read(a,id)).profile.activeAttempt.total,signatures=new Set(),modes=new Set();
+   let wrongExercised=false;
+   for(let pos=0;pos<total;pos++){
+    const rec=await read(a,id),question=rec.draft.values.q,mode=question.answerMode??'choice';
+    assert(!signatures.has(question._signature));signatures.add(question._signature);modes.add(mode);
+    if(mode==='choice'){
+     const right=question.choices.findIndex(c=>String(c.key)===String(question.ans));
+     await a.locator('.answers > .answer').first().waitFor({timeout:8000});
+     if(!wrongExercised){
+      const wrong=question.choices.findIndex((c,i)=>i!==right);
+      await a.locator('.answers > .answer').nth(wrong).click();
+      await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='learning.check');
+      await a.evaluate(()=>mk306Runtime.flush());
+      const rejected=await read(a,id);
+      assert.equal(rejected.profile.activeAttempt.done,pos);
+      assert.deepEqual(rejected.draft.view.wrongChoices,[wrong]);
+      assert.equal(rejected.profile.activeAttempt.currentItem.rewardState.wrongAttempts,1);
+      const repeat=await a.evaluate(i=>pick(i),wrong);
+      assert.equal(repeat,null);assert.deepEqual(await read(a,id),rejected);
+      wrongExercised=true;
+     }
+     await a.locator('.answers > .answer').nth(right).click();
+    }else{
+     const values=await a.evaluate(()=>{
+      if(q.answerMode==='number'){const {n,d}=q.answerRat;return {quizInput:String(n/d)}}
+      if(q.answerMode==='linear')return {quizInput:q.correctText};
+      if(q.answerMode==='remainder')return {quizInputQ:String(q.answerQuotient),quizInputR:String(q.answerRemainder)};
+      if(q.answerMode==='fraction'){const {n,d}=q.answerRat;return {quizFracNum:String(n),quizFracDen:String(d)}}
+      throw Error('Unexpected representative mode: '+q.answerMode);
+     });
+     for(const [key,value] of Object.entries(values))await a.locator('#'+key).fill(value);
+     await a.evaluate(()=>mk306Runtime.flush());
+     const ev=await a.evaluate(()=>quizInputEvaluation(q,quizInputRaw(q)));assert(ev.valid&&ev.ok,JSON.stringify({topic,mode,ev}));
+     await a.locator('#quizCheck').click();
+    }
+    await a.locator('#quizNext').waitFor({timeout:8000});
+    const answered=await read(a,id);assert.equal(answered.profile.activeAttempt.done,pos+1);
+    await a.locator('#quizNext').click();
+   }
+   await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='stage.complete');
+   await a.evaluate(()=>mk306Runtime.flush());
+   const completed=await read(a,id),receipt=(await status(a)).lastCommitted;
+   assert.equal(completed.profile.activeAttempt,null);assert.equal(completed.draft,undefined);
+   assert.equal(receipt.result.correct,total-(wrongExercised?1:0));
+   assert.equal(completed.profile.solved,(initial.profile.solved||0)+total);
+   assert.equal(completed.profile.attemptHistory.filter(r=>r.id===started.attemptId).length,1);
+   assert.deepEqual(await read(a,other),untouched);assert.equal(await source(a),legacy);
+   console.log('V306_STAGE2_TOPIC_PASS',JSON.stringify({topic,total,modes:[...modes],wrongExercised}));
+  }finally{await ctx.close()}
+ }
+ pass('ordinary G5 remainder, brackets and simplification actual UI via common transaction lifecycle');
  // Separate context: a renderer fault after commit must not permit a second debit.
  const presentation=await browser.newContext({serviceWorkers:'block'});
  try{
