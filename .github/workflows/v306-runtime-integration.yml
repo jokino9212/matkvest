@@ -1,0 +1,43 @@
+name: v306 partial actual runtime IndexedDB integration
+on:
+  push:
+    branches: [fix/v306-localstorage-quota]
+    paths:
+      - .github/workflows/v306-runtime-integration.yml
+      - audits/v306_runtime_bridge.js
+      - audits/v306_runtime_materialize.py
+      - audits/v306_runtime_integration_browser.cjs
+      - audits/v306_idb_shadow_candidate.js
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-localstorage-quota'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Materialize isolated runtime over exact accepted expanded hotfix
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD:index.html)" = "$(git rev-parse 6eb9b1d12cc49d6c91fe444f531192855022ff3d:index.html)"
+          test "$(git rev-parse HEAD:audits/v306-localstorage-quota-candidate.patch)" = "$(git rev-parse 4f59641c3f9284b3f03cb72f193e12a2609998f2:audits/v306-localstorage-quota-candidate.patch)"
+          test "$(git rev-parse HEAD:audits/v306_rescue_followup_materialize.py)" = "$(git rev-parse bf0e922a17d85fd4bb93440003a9db1251f60f28:audits/v306_rescue_followup_materialize.py)"
+          git apply --check audits/v306-localstorage-quota-candidate.patch
+          git apply audits/v306-localstorage-quota-candidate.patch
+          python3 audits/v306_rescue_followup_materialize.py
+          python3 audits/v306_runtime_materialize.py
+          node --check audits/v306_runtime_bridge.js
+          node --check audits/v306_runtime_integration_browser.cjs
+          python3 audits/g7_stage12_sync_pwa.py
+          python3 audits/g7_stage12_sync_pwa.py --check
+          git diff --check
+          npm ci
+          npm install --no-save --no-package-lock playwright@1.56.1
+      - name: Actual chest UI and real draft input through typed IndexedDB writer
+        run: node audits/v306_runtime_integration_browser.cjs
