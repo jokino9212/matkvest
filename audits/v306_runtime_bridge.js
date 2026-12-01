@@ -38,6 +38,36 @@
      if(Array.isArray(p.attemptHistory)&&p.attemptHistory.some(r=>String(r.id)===d.attemptId&&r.status==='finished'))throw fail('ATTEMPT_ALREADY_COMPLETED');
      record.draft=clone(d);return {record,result:{attemptId:d.attemptId,updatedAt:d.updatedAt}};
    }
+   if(op.type==='stage.complete'){
+     const a=p.activeAttempt,attemptId=op.payload.attemptId;
+     if(Object.keys(op.payload).join(',')!=='attemptId'||!a||a.id!==attemptId||a.kind!=='g5quiz'||a.grade!==5||
+       !['active','finishing'].includes(a.status)||!Number.isInteger(a.stageIndex)||a.stageIndex<0||a.stageIndex>2||
+       !Number.isInteger(a.total)||a.total<=0||a.done!==a.total||!Array.isArray(a.items)||a.items.length!==a.total||a.currentItem)
+       throw fail('STAGE_NOT_READY');
+     const stage=STAGES[a.stageIndex];
+     if(!stage||a.total!==stage.count||a.items.some(x=>!x.itemId||typeof x.finalCorrect!=='boolean'||typeof x.firstTry!=='boolean')||
+       new Set(a.items.map(x=>x.itemId)).size!==a.total)throw fail('INVALID_STAGE_RESULTS');
+     const correct=a.items.filter(x=>x.finalCorrect&&x.firstTry&&!x.skipped).length,corrected=a.items.filter(x=>x.finalCorrect&&!x.firstTry&&!x.skipped).length;
+     if(a.correct!==correct)throw fail('INVALID_STAGE_SCORE');
+     if(record.draft&&record.draft.attemptId!==attemptId)throw fail('ACTIVE_ATTEMPT_CONFLICT');
+     if((p.attemptHistory||[]).some(x=>x.id===attemptId))throw fail('ATTEMPT_ALREADY_COMPLETED');
+     const key=courseKey(a.key);
+     p.courseProgress=p.courseProgress||{};
+     const progress=p.courseProgress[key]||(p.courseProgress[key]={best:[0,0,0],bonus:[false,false,false]});
+     if(!Array.isArray(progress.best)||!Array.isArray(progress.bonus))throw fail('INVALID_STAGE_PROGRESS');
+     progress.best[a.stageIndex]=Math.max(Number(progress.best[a.stageIndex]||0),correct);
+     const passedWithCorrection=stage.needWithCorrection!==undefined&&correct===stage.needWithCorrection&&corrected>0;
+     const passed=correct>=stage.need||passedWithCorrection;
+     if(passedWithCorrection)progress.masterPassedWithCorrection=true;
+     let bonusXP=0,bonusCoins=0;
+     if(passed&&!progress.bonus[a.stageIndex]){bonusXP=[10,20,30][a.stageIndex];bonusCoins=[5,8,12][a.stageIndex];progress.bonus[a.stageIndex]=true;p.xp+=bonusXP;p.coins+=bonusCoins}
+     const ratio=correct/a.total,stars=ratio>=1?3:ratio>=.8?2:ratio>=.6?1:0;
+     const {currentItem,...rest}=a,finished={...rest,endedAt:Date.now(),passed,stars,status:'finished'};
+     p.attemptHistory=[finished,...(p.attemptHistory||[])].slice(0,50);p.activeAttempt=null;
+     recordQuestEvent({type:'blockFinished',kind:a.kind,key:a.key,grade:a.grade,stageIndex:a.stageIndex,passed,stars,total:a.total,ordinaryStage:true,at:finished.endedAt},p);
+     delete record.draft;ensureProfileIdentity(p,{touch:true});
+     return {record,result:{attemptId,passed,stars,correct,total:a.total,bonusXP,bonusCoins,stageName:stage.name,firstTry:correct,corrected,skipped:a.items.filter(x=>x.skipped).length,wrong:a.items.filter(x=>!x.finalCorrect&&!x.skipped).length}};
+   }
    if(op.type==='quest.claim'){
      const {instanceId}=op.payload;
      if(Object.keys(op.payload).join(',')!=='instanceId'||typeof instanceId!=='string'||!instanceId)throw fail('INVALID_QUEST');
@@ -168,6 +198,23 @@
      }
    }catch(e){lastError=e.code||e.name||String(e);MK861_CHEST_TRANSACTION_LOCK=false;return null}
  }
+ async function completeLearningStage(){
+   if(!active||!blockSession||blockSession.kind!=='g5quiz'||blockSession.customStage)return null;
+   const owner=selected,attemptId=blockSession.attemptId;
+   try{
+     if(blockSession.done!==blockSession.total)throw fail('STAGE_NOT_READY');
+     const {promise}=enqueue(owner,'stage.complete',{attemptId}),receipt=await promise;
+     const result={...receipt.result,committed:true,operationId:receipt.operationId};
+     if(selected!==owner||blocked)return {...result,presentationPending:true};
+     try{
+       blockSession.reportId=attemptId;blockSession.finished=true;
+       stats();renderTopics();
+       // Starting another attempt remains disabled until its writer is integrated.
+       showVueResult('mountStageResult',{title:result.stageName+' завершена',stars:result.stars,correct:result.correct,total:result.total,firstTry:result.firstTry,corrected:result.corrected,wrong:result.wrong,skipped:result.skipped,message:result.passed?'Этап пройден.':'Этап завершён.',bonusXP:result.bonusXP,bonusCoins:result.bonusCoins},attemptId,{repeat:null,next:null});
+       return result;
+     }catch(e){blocked=true;lastError='COMMITTED_RENDER_FAILED';return {...result,presentationPending:true}}
+   }catch(e){lastError=e.code||e.name||String(e);return null}
+ }
  async function claimLearningQuest(instanceId){
    if(!active)return null;const owner=selected;
    try{
@@ -297,6 +344,7 @@
    requestTeacherDelete=showArchiveConfirmation;
    confirmTeacherDeleteFinal=(id,value)=>archiveProfile(id,value);
    claimQuest=claimLearningQuest;
+   finishBlock=completeLearningStage;
    buyShopItem=(type,id)=>shopCommand('shop.buy',type,id);
    equipShopItem=(type,id,options)=>shopCommand('shop.equip',type,id,options);
    mk865SellItem=(type,id,rate)=>Number(rate)===0.5?shopCommand('shop.sellChest',type,id):null;

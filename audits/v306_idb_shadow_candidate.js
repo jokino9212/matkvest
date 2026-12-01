@@ -330,7 +330,7 @@
      const op=copy(input);
      if(!op||!validId(op.id)||!validId(op.profileId)||!Number.isSafeInteger(op.expectedEpoch)||op.expectedEpoch<0||
        !Number.isSafeInteger(op.expectedRevision)||op.expectedRevision<0||
-       !['chest.open','draft.capture','shop.buy','shop.equip','shop.sellChest','quest.claim'].includes(op.type))return Promise.reject(fail('INVALID_RUNTIME_COMMAND'));
+       !['chest.open','draft.capture','shop.buy','shop.equip','shop.sellChest','quest.claim','stage.complete'].includes(op.type))return Promise.reject(fail('INVALID_RUNTIME_COMMAND'));
      try{assertJsonLossless(op.payload)}catch(e){return Promise.reject(e)}
      const fingerprint=JSON.stringify([op.profileId,op.expectedEpoch,op.expectedRevision,op.type,op.payload]);
      const key='runtime:'+op.id;
@@ -346,6 +346,10 @@
              if(record.archivedAt!==undefined)throw fail('PROFILE_ARCHIVED');
              if(record.revision!==op.expectedRevision)throw fail('REVISION_CONFLICT');
              if(!Number.isSafeInteger(record.revision+1))throw fail('REVISION_OVERFLOW');
+             const attemptId=op.type==='stage.complete'?op.payload.attemptId:op.type==='draft.capture'?op.payload.draft?.attemptId:null;
+             if(attemptId!==null&&(typeof attemptId!=='string'||!attemptId||attemptId.length>128))throw fail('INVALID_ATTEMPT_ID');
+             const attemptKey=attemptId===null?null:'attempt:'+op.profileId+':'+attemptId;
+             const applyCommand=()=>{
              const candidate=reduce(copy(record),copy(op));
              if(!candidate||!candidate.record||!candidate.result||typeof candidate.then==='function')throw fail('INVALID_RUNTIME_RESULT');
              const next=candidate.record;next.revision=record.revision+1;
@@ -353,8 +357,12 @@
              checkProfile(next.profile);assertJsonLossless(next);assertJsonLossless(candidate.result);
              const receipt={fingerprint,operationId:op.id,profileId:op.profileId,revision:next.revision,type:op.type,result:candidate.result};
              put('profiles',op.profileId,next);put('receipts',key,receipt);
+             if(op.type==='stage.complete')put('receipts',attemptKey,{profileId:op.profileId,attemptId,revision:next.revision,operationId:op.id});
              if(abortBeforeCommit){abort(fail('INJECTED_ABORT'));return}
              done({...receipt,replayed:false});
+             };
+             if(attemptKey)get('receipts',attemptKey,completed=>{if(completed)throw fail('ATTEMPT_ALREADY_COMPLETED');applyCommand()});
+             else applyCommand();
            });
          });
        });

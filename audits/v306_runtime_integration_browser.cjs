@@ -204,6 +204,46 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.deepEqual(await read(a,id),after);assert.equal(await source(a),legacy);
   pass('actual quest claim callback reads durable earned reward, updates quest history and balance atomically, rejects repeat');
  }finally{await quests.close()}
+ // Complete a real ordinary G5 training in the legacy fixture, stop before
+ // final result, then transfer ONLY completion/bonus into typed IDB.
+ const stage=await browser.newContext({serviceWorkers:'block'});
+ try{
+  const a=await boot(stage,address);
+  await a.evaluate(()=>{openGrade(5);startG5QuizStage('frac_to_mixed',0)});
+  const total=await a.evaluate(()=>blockSession.total);
+  assert(total>0&&total<=30);
+  for(let i=0;i<total;i++){
+   await a.locator('#quizCheck').waitFor();
+   const solution=await a.evaluate(()=>{
+    const {n,d}=q.answerRat;
+    if(q.answerMode==='fraction'){
+     const den=Number(document.getElementById('quizFracDen').value),whole=Math.floor(n/d);
+     return {quizFracWhole:String(whole),quizFracNum:String((n-whole*d)*den/d)};
+    }
+    return {quizInput:d===1?String(n):n+'/'+d};
+   });
+   for(const [key,value] of Object.entries(solution))await a.locator('#'+key).fill(value);
+   await a.locator('#quizCheck').click();
+   await a.locator('#quizNext').waitFor();
+   assert.equal(await a.evaluate(()=>blockSession.done),i+1);
+   if(i+1<total)await a.locator('#quizNext').click();
+  }
+  await a.evaluate(()=>mk305FlushWrites());
+  const seeded=await init(a,true),id=seeded.selected,before=await read(a,id),legacy=await source(a);
+  assert.equal(before.profile.activeAttempt.done,total);assert.equal(before.profile.activeAttempt.correct,total);
+  const completed=await a.evaluate(()=>finishBlock());
+  assert.equal(completed?.committed,true,JSON.stringify(await status(a)));
+  assert.equal(completed.passed,true);assert.equal(completed.stars,3);
+  assert.equal(completed.bonusXP,10);assert.equal(completed.bonusCoins,5);
+  const after=await read(a,id);assert.equal(after.profile.xp,before.profile.xp+10);assert.equal(after.profile.coins,before.profile.coins+5);
+  assert.equal(after.profile.activeAttempt,null);assert.equal(after.draft,undefined);
+  assert.equal(after.profile.attemptHistory.filter(r=>r.id===completed.attemptId&&r.status==='finished').length,1);
+  assert.equal(await a.evaluate(()=>finishBlock()),null);
+  assert.deepEqual(await read(a,id),after);assert.equal(await source(a),legacy);
+  const receipts=JSON.parse((await checkpoint(a)).raw).records.receipts;
+  assert(receipts.some(([k,r])=>k==='attempt:'+id+':'+completed.attemptId&&r.operationId===completed.operationId));
+  pass('actual G5 stage completion from durable real answers commits result, bonus, quest update and attempt fence once');
+ }finally{await stage.close()}
  // Separate context: a renderer fault after commit must not permit a second debit.
  const presentation=await browser.newContext({serviceWorkers:'block'});
  try{
