@@ -1,0 +1,27 @@
+name: v306 isolated runtime integration source contract
+on:
+  push:
+    branches: [fix/v306-localstorage-quota]
+    paths:
+      - .github/workflows/v306-runtime-integration-source.yml
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-localstorage-quota'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify baseline and extract exact writer functions
+        run: |
+          test "$(git rev-parse HEAD:index.html)" = "$(git rev-parse 6eb9b1d12cc49d6c91fe444f531192855022ff3d:index.html)"
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("index.html").read_text().splitlines()
+          for lo,hi in [(42641,42725),(10160,10285),(12055,12085),(28265,28295),(26735,26835),(27270,27319),(12170,12187),(13405,13408),(26200,26220)]:
+              print("V306_SOURCE_WINDOW",lo,hi)
+              for i in range(lo-1,hi):print(f"{i+1}: {s[i]}")
+          PY
