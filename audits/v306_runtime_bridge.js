@@ -29,7 +29,9 @@
  }
  // Narrow actual G5 fraction lifecycle. Synchronous legacy generator/evaluator
  // use explicit temporary transaction context; never invoke legacy save/award.
- const LEARNING_KEY='g5:frac_to_mixed';
+ const LEARNING_TOPICS=new Set(['frac_to_mixed','mixed_to_frac']);
+ const learningKey=id=>'g5:'+id;
+ const knownLearning=b=>!!b&&LEARNING_TOPICS.has(b.topicId)&&b.key===learningKey(b.topicId);
  const ownedLearning=record=>record?.learningMode==='g5-fraction-v1';
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  function inLearningContext(p,b,fn){
@@ -38,7 +40,7 @@
    try{return fn()}finally{state=oldState;blockSession=oldBlock;qid=oldQid}
  }
  function syncLearningAttempt(p,b){
-   p.activeAttempt={id:b.attemptId,key:b.key,kind:b.kind,stageIndex:b.stageIndex,grade:5,topicId:'frac_to_mixed',startedAt:b.startedAt,total:b.total,done:b.done,correct:b.correct,title:attemptTitle(b.key),stageName:STAGES[b.stageIndex].name,status:b.finished?'finishing':'active',errorXpEarned:0,errorCoinsEarned:0,practiceXpEarned:0,practiceCoinsEarned:0,practiceMode:null,controlXpEarned:0,controlCoinsEarned:0,controlBonusXp:0,controlGradeChoice:null,items:clone(b.items),currentItem:clone(b.currentItem)};
+   p.activeAttempt={id:b.attemptId,key:b.key,kind:b.kind,stageIndex:b.stageIndex,grade:5,topicId:b.topicId,startedAt:b.startedAt,total:b.total,done:b.done,correct:b.correct,title:attemptTitle(b.key),stageName:STAGES[b.stageIndex].name,status:b.finished?'finishing':'active',errorXpEarned:0,errorCoinsEarned:0,practiceXpEarned:0,practiceCoinsEarned:0,practiceMode:null,controlXpEarned:0,controlCoinsEarned:0,controlBonusXp:0,controlGradeChoice:null,items:clone(b.items),currentItem:clone(b.currentItem)};
  }
  function makeLearningQuestion(p,b){
    const before=new Set(b.usedSignatures);
@@ -50,7 +52,7 @@
    }
    if(omissions.length)console.log('V306_QUESTION_WIRE_OPTIONALS',JSON.stringify({mode,paths:omissions}));
    const signature=question.sig||question._signature;
-   b.currentItem={itemId:newAttemptItemId(),index:b.items.length+1,startedAt:Date.now(),checks:[],finalCorrect:false,firstTry:false,skipped:false,kind:'quiz',label:quizTitleForId(b.key),prompt:quizAttemptPrompt(question),correctAnswer:correctChoicePlain(question),correctAnswerHtml:question.correctHtml||null,answerMode:question.answerMode,explanation:question.ex||'',grade:5,topicId:'frac_to_mixed',sourceTopicId:question.sourceTopicId||'frac_to_mixed',questionSignature:signature,questionSubtype:g3QuestionSubtype(question)||null,rewardState:mk855NewRewardState(signature)};
+   b.currentItem={itemId:newAttemptItemId(),index:b.items.length+1,startedAt:Date.now(),checks:[],finalCorrect:false,firstTry:false,skipped:false,kind:'quiz',label:quizTitleForId(b.key),prompt:quizAttemptPrompt(question),correctAnswer:correctChoicePlain(question),correctAnswerHtml:question.correctHtml||null,answerMode:question.answerMode,explanation:question.ex||'',grade:5,topicId:b.topicId,sourceTopicId:question.sourceTopicId||b.topicId,questionSignature:signature,questionSubtype:g3QuestionSubtype(question)||null,rewardState:mk855NewRewardState(signature)};
    b.lastAnswerReward={xp:0,coins:0,bonus:''};
    return clone(question);
  }
@@ -65,15 +67,16 @@
  function reduceLearning(record,op){
    const p=record.profile,pl=op.payload;
    if(op.type==='learning.start'){
-     if(Object.keys(pl).sort().join(',')!=='attemptId,stageIndex,topic'||pl.topic!=='frac_to_mixed'||!Number.isInteger(pl.stageIndex)||pl.stageIndex<0||pl.stageIndex>2||p.activeAttempt||record.draft||record.learningMode)throw fail('LEARNING_START_NOT_ALLOWED');
-     if(pl.stageIndex>0&&!progressStagePassed(p.courseProgress?.[courseKey(LEARNING_KEY)],pl.stageIndex-1))throw fail('STAGE_LOCKED');
-     const stage=STAGES[pl.stageIndex],b={key:LEARNING_KEY,stageIndex:pl.stageIndex,kind:'g5quiz',customStage:null,done:0,correct:0,total:stage.count,finished:false,usedSignatures:[],items:[],currentItem:null,startedAt:Date.now(),attemptId:pl.attemptId,reportId:null,grade:5,topicId:'frac_to_mixed'};
+     if(Object.keys(pl).sort().join(',')!=='attemptId,stageIndex,topic'||!LEARNING_TOPICS.has(pl.topic)||!Number.isInteger(pl.stageIndex)||pl.stageIndex<0||pl.stageIndex>2||p.activeAttempt||record.draft||record.learningMode)throw fail('LEARNING_START_NOT_ALLOWED');
+     const key=learningKey(pl.topic);
+     if(pl.stageIndex>0&&!progressStagePassed(p.courseProgress?.[courseKey(key)],pl.stageIndex-1))throw fail('STAGE_LOCKED');
+     const stage=STAGES[pl.stageIndex],b={key,stageIndex:pl.stageIndex,kind:'g5quiz',customStage:null,done:0,correct:0,total:stage.count,finished:false,usedSignatures:[],items:[],currentItem:null,startedAt:Date.now(),attemptId:pl.attemptId,reportId:null,grade:5,topicId:pl.topic};
      const question=makeLearningQuestion(p,b);syncLearningAttempt(p,b);
      record.learningMode='g5-fraction-v1';record.draft=buildLearningDraft(p,b,question);
      ensureProfileIdentity(p,{touch:true});return {record,result:{attemptId:b.attemptId,itemId:b.currentItem.itemId}};
    }
    const d=record.draft,b=d?.values?.block,question=d?.values?.q,a=p.activeAttempt;
-   if(!ownedLearning(record)||!b||!question||b.key!==LEARNING_KEY||a?.id!==pl.attemptId||d.attemptId!==pl.attemptId||b.attemptId!==pl.attemptId||a.done!==b.done||a.correct!==b.correct||!same(a.items,b.items)||!same(a.currentItem,b.currentItem))throw fail('LEARNING_IDENTITY_CONFLICT');
+   if(!ownedLearning(record)||!b||!question||!knownLearning(b)||a?.key!==b.key||a?.topicId!==b.topicId||a?.id!==pl.attemptId||d.attemptId!==pl.attemptId||b.attemptId!==pl.attemptId||a.done!==b.done||a.correct!==b.correct||!same(a.items,b.items)||!same(a.currentItem,b.currentItem))throw fail('LEARNING_IDENTITY_CONFLICT');
    if(op.type==='learning.next'){
      if(Object.keys(pl).sort().join(',')!=='attemptId,itemId'||!d.values.answered||b.currentItem||b.finished||b.done>=b.total||b.items.at(-1)?.itemId!==pl.itemId)throw fail('NEXT_NOT_ALLOWED');
      const next=makeLearningQuestion(p,b);syncLearningAttempt(p,b);
@@ -313,7 +316,7 @@
      if(gate.phase!=='open'||gate.epoch!==epoch)throw fail('WRITER_FROZEN');
      const rec=await api.read(db,owner),d=rec.draft,b=d?.values?.block,a=rec.profile.activeAttempt;
      if(rec.archivedAt!==undefined||!ownedLearning(rec)||!d||d.profileId!==owner||!b||!a||d.attemptId!==expectedAttemptId||a.id!==expectedAttemptId||
-       b.attemptId!==expectedAttemptId||b.key!==LEARNING_KEY||a.done!==b.done||a.correct!==b.correct||!same(a.items,b.items)||!same(a.currentItem,b.currentItem))throw fail('LEARNING_IDENTITY_CONFLICT');
+       b.attemptId!==expectedAttemptId||!knownLearning(b)||a?.key!==b.key||a?.topicId!==b.topicId||a.done!==b.done||a.correct!==b.correct||!same(a.items,b.items)||!same(a.currentItem,b.currentItem))throw fail('LEARNING_IDENTITY_CONFLICT');
      if(selected!==owner||pending.size)throw fail('SELECTION_CHANGED');
      assertSource();cache.set(owner,rec);project(owner);
      if(!mk872DraftUsable(d))throw fail('INVALID_LEGACY_DRAFT');
@@ -337,7 +340,7 @@
    finally{learningBusy=false;if(host)host.inert=false}
  }
  function startLearning(topic,stageIndex){
-   if(topic!=='frac_to_mixed'||trainingPlanRunContext||mk872HasActiveLearning())return null;
+   if(!LEARNING_TOPICS.has(topic)||trainingPlanRunContext||mk872HasActiveLearning())return null;
    return learningCommand('learning.start',{topic,stageIndex,attemptId:newAttemptId()},true);
  }
  function checkLearningInput(){

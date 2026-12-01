@@ -40,7 +40,7 @@
   function visit(v,path){
    if(v===null||typeof v==='string'||typeof v==='boolean')return v;
    if(typeof v==='number'&&Number.isFinite(v)&&!Object.is(v,-0))return v;
-   if(!v||typeof v!=='object'||stack.has(v))throw fail('QUESTION_NON_JSON_VALUE',path);
+   if(!v||typeof v!=='object'||stack.has(v))throw Object.assign(fail('QUESTION_NON_JSON_VALUE',path),{reason:Object.is(v,-0)?'negative-zero':typeof v==='number'&&!Number.isFinite(v)?'non-finite':stack.has(v)?'cycle':typeof v});
    stack.add(v);
    try{
     if(Array.isArray(v)){

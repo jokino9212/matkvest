@@ -337,6 +337,60 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(after.profile.attemptHistory.filter(r=>r.id===attempt).length,1);assert.deepEqual(await read(a,other),untouched);assert.equal(await source(a),legacy);
   pass('full actual G5 start, wrong/repeated/corrected answers, durable next questions and final completion entirely after IDB activation');
  }finally{await full.close()}
+ // Same approved conversion family: inverse and all three difficulty levels.
+ // Earlier stage progress is a synthetic fixture only; no real user imported.
+ for(const topic of ['frac_to_mixed','mixed_to_frac'])for(let level=0;level<3;level++){
+  if(topic==='frac_to_mixed'&&level===0)continue; // already exercised above
+  const ctx=await browser.newContext({serviceWorkers:'block'});
+  try{
+   const a=await boot(ctx,address);
+   await a.evaluate(async({topic,level})=>{
+    if(level>0){const progress=progressFor('g5:'+topic);for(let i=0;i<level;i++){progress.best[i]=STAGES[i].count;progress.bonus[i]=true}save();await mk305FlushWrites()}
+   },{topic,level});
+   const seeded=await init(a,true),id=seeded.selected,legacy=await source(a),initial=await read(a,id);
+   await a.evaluate(()=>openGrade(5));
+   const started=await a.evaluate(({topic,level})=>startG5QuizStage(topic,level),{topic,level});
+   assert.equal(started?.committed,true,JSON.stringify({topic,level,status:await status(a)}));
+   const total=(await read(a,id)).profile.activeAttempt.total,signatures=new Set();
+   for(let pos=0;pos<total;pos++){
+    await a.locator('#quizCheck').waitFor({timeout:8000});
+    const rec=await read(a,id);
+    assert.equal(rec.profile.activeAttempt.topicId,topic);assert.equal(rec.draft.key,'g5:'+topic);
+    assert(!signatures.has(rec.draft.values.q._signature));signatures.add(rec.draft.values.q._signature);
+    const values=await a.evaluate(()=>{
+     const {n,d}=q.answerRat;
+     if(q.answerMode==='number')return {quizInput:d===1?String(n):String(n/d)};
+     const f=q.stage18AnswerForm,den=q.stage18FixedDenominator||d,whole=Math.floor(n/d);
+     if(f?.kind==='exact')return {quizFracNum:String(f.n),quizFracDen:String(f.d)};
+     if(q.stage18ConversionType==='improper'||f?.kind==='improper')return {quizFracNum:String(n*den/d),quizFracDen:String(den)};
+     if(d===1&&!q.stage18FixedDenominator)return {quizFracWhole:String(n),quizFracNum:'',quizFracDen:''};
+     return {quizFracWhole:String(whole),quizFracNum:String((n-whole*d)*den/d),quizFracDen:String(den)};
+    });
+    for(const [key,value] of Object.entries(values)){
+     const input=a.locator('#'+key);
+     if(await input.getAttribute('readonly')!==null){assert.equal(await input.inputValue(),value);continue}
+     await input.fill(value);
+    }
+    await a.evaluate(()=>mk306Runtime.flush());
+    const evaluation=await a.evaluate(()=>quizInputEvaluation(q,quizInputRaw(q)));
+    assert(evaluation.valid&&evaluation.ok,JSON.stringify({topic,level,pos,evaluation}));
+    await a.locator('#quizCheck').click();await a.locator('#quizNext').waitFor({timeout:8000});
+    const answered=await read(a,id);assert.equal(answered.profile.activeAttempt.done,pos+1);assert.equal(answered.profile.activeAttempt.correct,pos+1);
+    await a.locator('#quizNext').click();
+   }
+   await a.waitForFunction(()=>mk306Runtime.status().lastCommitted?.type==='stage.complete');
+   assert.equal(await a.evaluate(()=>mk306Runtime.flush()),true);
+   const completed=await read(a,id),receipt=(await status(a)).lastCommitted;
+   assert.equal(receipt.result.passed,true);assert.equal(receipt.result.stars,3);
+   assert.equal(receipt.result.bonusXP,[10,20,30][level]);assert.equal(receipt.result.bonusCoins,[5,8,12][level]);
+   assert.equal(completed.profile.activeAttempt,null);assert.equal(completed.draft,undefined);
+   assert.equal(completed.profile.solved,(initial.profile.solved||0)+total);
+   assert.equal(completed.profile.attemptHistory.filter(r=>r.id===started.attemptId).length,1);
+   assert.equal(await source(a),legacy);
+   console.log('V306_CONVERSION_LEVEL_PASS',JSON.stringify({topic,level,total,unique:signatures.size}));
+  }finally{await ctx.close()}
+ }
+ pass('actual two conversion topics all difficulty levels with exact persisted answers and one-time bonuses');
  // Separate context: a renderer fault after commit must not permit a second debit.
  const presentation=await browser.newContext({serviceWorkers:'block'});
  try{
