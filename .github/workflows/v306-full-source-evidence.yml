@@ -1,0 +1,35 @@
+name: v306 full synthetic legacy source evidence
+on:
+  push:
+    branches: [fix/v306-localstorage-quota]
+    paths:
+      - .github/workflows/v306-full-source-evidence.yml
+      - audits/v306_full_source_evidence.cjs
+      - audits/v306_full_source_evidence_browser.cjs
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-localstorage-quota'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm baseline and test isolated synthetic source evidence
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD:index.html)" = "$(git rev-parse 6eb9b1d12cc49d6c91fe444f531192855022ff3d:index.html)"
+          test "$(git rev-parse HEAD:sw.js)" = "$(git rev-parse 6eb9b1d12cc49d6c91fe444f531192855022ff3d:sw.js)"
+          npm ci
+          npm install --no-save --no-package-lock playwright@1.56.1
+          node audits/v306_full_source_evidence_browser.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v306-full-source-synthetic-only-not-for-migration
+          path: v306-synthetic-full-source-evidence.json
+          if-no-files-found: error
