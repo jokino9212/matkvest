@@ -5653,7 +5653,8 @@ function makeQuestion(raw,stage,variant,build){
  const geometry=similarityTopics[raw]||raw==='triangle_midline'||['g7-g8-altitude-to-hypotenuse','g7-g8-right-trig','g7-g8-circle-line','g7-g8-circle-pair','g7-g8-arc-angle','g7-g8-exact8082','g7-qa-angle7779'].includes(item.model?.kind);
  const visual=stage===0&&warmupFixes[raw]?(item.model??item.graph??item.table??item.venn):geometry?item.model:
   (statisticsMasterFixes[raw]||linearMasterFixes[raw]||areaFollowupMasters[raw]||areaMasters[raw]||equationSystemMasters[raw]||probabilitySetMasters[raw]||geometryMasters[raw]||inequalityMasters[raw]||functionMasters[raw])&&(item.venn??item.graph??item.table??item.interval);
- const sig=g8Sig(raw,stage,variant,visual?[item.text,JSON.stringify(visual)]:[item.text]);
+ const signatureVisual=visual||(raw==='linear_function'&&stage===1&&variant==='graph'?item.graph:null);
+ const sig=g8Sig(raw,stage,variant,signatureVisual?[item.text,JSON.stringify(signatureVisual)]:[item.text]);
  const audit={type:'g8Textbook',topic:raw,stage,variant};
  let question;
  if(item.wrong)question=g7StrictChoice(item.text,item.answer,item.wrong,item.ex,sig,audit);
@@ -5751,7 +5752,7 @@ freshQuiz=function(id){
   for(let attempt=0;attempt<20;attempt++){
    const candidate=makeQuestion(raw,stage,variant,variants[variant]);
    const prompt=JSON.stringify([candidate.text,candidate.visual?.data]);
-   if(!plan.prompts.includes(prompt)){
+   if(candidate.sig&&!wasUsedInBlock(candidate.sig)&&!plan.prompts.includes(prompt)){
     plan.prompts.push(prompt);
     question=candidate;
     break;
