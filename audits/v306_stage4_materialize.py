@@ -78,10 +78,12 @@ s=region(s,'function replaceWithPendingImport(){','function save(){','''async fu
    imported[name]=prof;
   }
   const nextName=Object.hasOwn(imported,data.currentProfile)?data.currentProfile:Object.keys(imported)[0];
-  const receipt=await mk306Runtime.restoreFull({...data,version:4,scope:"all",currentProfile:nextName,profiles:imported},token);
+  const latestSettings=JSON.parse(live.rows.find(r=>r.key===APP_SETTINGS_KEY)?.raw||"{}");
+  const settings=data.appSettings||{...latestSettings,...(data.teacherSettings?{teacherSettings:data.teacherSettings}:{})};
+  const receipt=await mk306Runtime.restoreFull({...data,appSettings:settings,version:4,scope:"all",currentProfile:nextName,profiles:imported},token);
   if(!receipt.committed)throw Error("IMPORT_UNCONFIRMED");
   location.reload();
- }catch(e){showImportError("Восстановление не подтверждено: "+String(e.message||e)+". Выберите файл заново.")}
+ }catch(e){console.error("MatKvest restore",e);showImportError("Восстановление не подтверждено: "+String(e.message||e)+". Выберите файл заново.");return {ok:false,error:String(e.message||e)}}
 }''')
 # The preview is read-only. Recompute plan from fresh profiles inside the
 # transaction and require confirmation again if it has changed.
@@ -108,10 +110,46 @@ s=once(s,'if(pendingImport?.scope==="all"&&pendingImport?.teacherSettings){teach
  teacherSettings=normalizeTeacherSettings(pendingImport.teacherSettings);appSettings={...latest,teacherSettings};
  localStorage.setItem(APP_SETTINGS_KEY,JSON.stringify(appSettings));teacherUnlocked=false;
 }''')
+# The previous chest wrapper performed a second stale save before replacement.
+# Its protection now lives inside replaceWithPendingImport, using live authority.
+s=region(s,'const MK861_PRE_REPLACE_WITH_PENDING_IMPORT=replaceWithPendingImport;','/* Нормализуем текущие профили один раз;', '')
+# Older durable pending events have no achievement reward evidence. A
+# duplicate cannot be split reliably: preserve the entire event in quarantine.
+# Apply identical logic at bootstrap and in the in-app drain, before merging.
+old=' for(const {key,event} of mk305PendingEvents()){\n  const merged=mk305MergeProfiles(event.base,event.local,remote,event.id,true,event.achievementRewards);'
+new=''' for(const {key,event} of mk305PendingEvents()){
+  if(event.achievementRewards===undefined){
+   const ambiguous=Object.entries(event.local).some(([name,p])=>{
+    const b=event.base[name],r=remote[name];
+    if(!b||!r||b.profileId!==r.profileId||b.mk305StorageGeneration!==r.mk305StorageGeneration||r.mk305AppliedSaves?.includes(event.id))return false;
+    return Object.entries(p.achievementUnlocks||{}).some(([id,unlock])=>unlock?.rewardGranted&&!b.achievementUnlocks?.[id]&&r.achievementUnlocks?.[id]?.rewardGranted);
+   });
+   if(ambiguous){mk305QuarantineLegacy(localStorage.getItem(key));localStorage.removeItem(key);continue}
+  }
+  const merged=mk305MergeProfiles(event.base,event.local,remote,event.id,true,event.achievementRewards);'''
+s=once(s,old,new)
+def frag(value):
+    return json.dumps(value,ensure_ascii=False).replace('<',r'\u003c').replace('\u2028',r'\u2028').replace('\u2029',r'\u2029')[1:-1]
+tail=once(outer[start+n:],frag(old),frag(new))
+# Original-byte archives are explicitly exportable after recovery. No
+# automatic purge or deletion of native source is performed in this stage.
+s=once(s,'function showBackupDialog(screen,model,actions,fallback){\n showVueReport("mountBackupDialog",{screen,...model},{close:()=>closeModal(),...actions},fallback);\n}', '''function showBackupDialog(screen,model,actions,fallback){
+ showVueReport("mountBackupDialog",{screen,...model},{close:()=>closeModal(),...actions},fallback);
+ if(screen==="manager"){
+  const host=document.createElement("section");host.className="backup-box";host.id="mk306-retained-source";
+  const text=document.createElement("p");text.textContent="Защитные исходники миграции и восстановления хранятся отдельно. Они не импортируются автоматически и не удаляются вместе с действующим профилем.";
+  const button=document.createElement("button");button.className="btn soft";button.textContent="Скачать защитные исходники";
+  button.onclick=async()=>{button.disabled=true;try{
+   const data=await mk306IdbMigration.exportArchives();
+   downloadJsonObject(data,"MatKvest-protected-originals.json");
+  }catch(e){rewardPop("Не удалось подтвердить защитную копию");console.error(e)}finally{button.disabled=false}};
+  host.append(text,button);modal.append(host);
+ }
+}''')
 s,count=re.subn(r'\?v=30604(?=["\'])','?v=30605',s)
 assert count>=19
 token=json.dumps(s,ensure_ascii=False).replace('<',r'\u003c').replace('\u2028',r'\u2028').replace('\u2029',r'\u2029')
-p.write_bytes((outer[:start]+token+outer[start+n:]).encode())
+p.write_bytes((outer[:start]+token+tail).encode())
 sw.write_text(once(sw.read_text(),'const CACHE_NAME = "matkvest-iphone-v30604";','const CACHE_NAME = "matkvest-iphone-v30605";'))
 subprocess.check_call(['python3','audits/g7_stage12_sync_pwa.py'],cwd=root)
 print('STAGE4_CANDIDATE_SHA256',hashlib.sha256(p.read_bytes()).hexdigest())

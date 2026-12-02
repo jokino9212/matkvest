@@ -22,10 +22,12 @@ withMatkvestBrowser(async(browser,url)=>{
   }else if(group==='replace'){
    await a.evaluate(async()=>{pendingImport=await mk306MakeVerifiedBackup('all');await confirmReplaceImport()});
    const old=await a.evaluate(()=>mk306Runtime.inspectRecovery());
-   await Promise.all([a.waitForEvent('framenavigated',{predicate:f=>f===a.mainFrame()}),a.evaluate(()=>replaceWithPendingImport()).catch(e=>{if(!String(e).includes('Execution context was destroyed'))throw e})]);await ready(a);
+   const navigation=a.waitForEvent('framenavigated',{predicate:f=>f===a.mainFrame()});navigation.catch(()=>{});
+   const outcome=await a.evaluate(()=>replaceWithPendingImport()).catch(e=>{if(!String(e).includes('Execution context was destroyed'))throw e});assert(!outcome?.error,JSON.stringify(outcome));await navigation;await ready(a);
    const after=await get(a);assert.equal(after.profiles[after.currentProfile].profileId,latest.profiles[latest.currentProfile].profileId);
    assert.equal(after.profiles[after.currentProfile].coins,latest.profiles[latest.currentProfile].coins);
    assert.deepEqual(await a.evaluate(token=>mk306IdbMigration.readVerified(token),old.token),old.evidence);
+   await a.evaluate(()=>openDataManager());const archiveDownload=a.waitForEvent('download');await a.getByRole('button',{name:'Скачать защитные исходники',exact:true}).click();const archive=JSON.parse(await fs.readFile(await (await archiveDownload).path(),'utf8'));assert.equal(archive.automaticImport,false);assert.deepEqual(archive.records.find(r=>r.hash===old.token).rows,old.evidence);
    // A tab alive before replacement cannot append a stale operation to the new epoch.
    const stale=await b.evaluate(async()=>{state.coins+=100;save();return mk305FlushWrites()});assert.equal(stale,false);
    const final=await get(a);assert.deepEqual(final.profiles,after.profiles);

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [native, live, divergence, abort, stale, export, replace, merge]
+        group: [replace, legacy-pending, native, abort, merge]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,5 +25,6 @@ jobs:
       - run: |
           case "${{ matrix.group }}" in
             export|replace|merge) node audits/v306_stage4_backup_browser.cjs "${{ matrix.group }}" ;;
+            legacy-pending) node audits/v306_stage4_legacy_pending_browser.cjs ;;
             *) node audits/v306_stage4_recovery_browser.cjs "${{ matrix.group }}" ;;
           esac

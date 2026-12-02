@@ -219,7 +219,9 @@ async function restoreFull(data,token,storage=localStorage){
    const ids=new Set(Object.values(profiles).map(p=>p.profileId)),seen=new Set();
    for(const d of data.drafts){
     if(!d||typeof d.key!=="string"||!d.key.startsWith("mk872_learning_draft_v1_")||typeof d.raw!=="string"||seen.has(d.key)||!ids.has(decodeURIComponent(d.key.slice("mk872_learning_draft_v1_".length))))throw Error("INVALID_BACKUP_DRAFT");
-    JSON.parse(d.raw);seen.add(d.key);map.set(d.key,d.raw);
+    const draft=JSON.parse(d.raw),id=decodeURIComponent(d.key.slice("mk872_learning_draft_v1_".length));
+    if(!draft||![1,2].includes(draft.schema)||draft.profileId!==id||!["block","quick"].includes(draft.mode)||typeof draft.attemptId!=="string"||!draft.values||typeof draft.values!=="object")throw Error("INVALID_BACKUP_DRAFT");
+    seen.add(d.key);map.set(d.key,d.raw);
    }
   }
   const rows=rowsOf(map);capture(checkedStorage(map));
@@ -245,5 +247,13 @@ async function restoreFull(data,token,storage=localStorage){
   return {committed:true,hash:row.hash,archiveHash:old.token,sourceHash,recoveryEpoch:rev};
  });
 }
-root.mk306IdbMigration=Object.freeze({stage,readVerified,activate,readLive,mutate,activateAndDrain,inspectRecovery,validateFullBackup,restoreFull});
+async function exportArchives(){
+ return locked(async()=>{
+  const db=await open();let records;
+  try{records=await transaction(db,"readonly",s=>s.getAll())}finally{db.close()}
+  for(const record of records)if(typeof record.hash!=="string"||await digest(record.rows)!==record.hash)throw Error("ARCHIVE_READBACK_MISMATCH");
+  return {format:"matkvest-protected-originals-v1",automaticImport:false,retention:"manual-review-only",records};
+ });
+}
+root.mk306IdbMigration=Object.freeze({stage,readVerified,activate,readLive,mutate,activateAndDrain,inspectRecovery,validateFullBackup,restoreFull,exportArchives});
 })(globalThis);
