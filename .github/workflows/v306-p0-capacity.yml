@@ -1,0 +1,217 @@
+name: v306 P0 capacity candidate
+on:
+  push:
+    branches: ['fix/v306-quota-p0-capacity']
+    paths: ['.github/workflows/v306-p0-capacity.yml']
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Materialize exact production source patch
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib
+          
+          p = Path("index.html")
+          s = p.read_bytes()
+          expected = "7201badeca19eb02b706a6191ad8573e8901d463f8717d8d66628003384ba03b"
+          assert hashlib.sha256(s).hexdigest() == expected, "Unexpected input HTML"
+          s = s.decode("utf-8")
+          def replace(old, new):
+              global s
+              assert s.count(old) == 1, (old[:120], s.count(old))
+              s = s.replace(old, new, 1)
+          
+          replace('function mk306WriteAuthorityWithQuotaFallback(doc){', '''// Only compatibility checkpoints are disposable. Current profiles and receipts are not.
+          const MK306_COMPAT_HISTORY_CHARS=65536;
+          function mk306LimitCompatibility(doc,limit=MK306_COMPAT_HISTORY_CHARS){
+           const count=doc.history.length;
+           while(doc.history.length&&(doc.history.length>2||JSON.stringify(doc.history).length>limit))doc.history.shift();
+           return doc.history.length!==count;
+          }
+          // Call only while holding MK305_PROFILE_LOCK. Do not alter a divergent legacy
+          // mirror or the revision, current profiles, consumed IDs, pending events or drafts.
+          function mk306ReclaimCompatibilityLocked(limit=0){
+           const doc=mk305ReadAuthority();
+           if(!doc||localStorage.getItem("mq4_profiles")!==mk305LegacyProjection(doc))return false;
+           if(!mk306LimitCompatibility(doc,limit))return false;
+           localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));
+           return true;
+          }
+          function mk306WriteAuthorityWithQuotaFallback(doc){''')
+          replace('while(history.length&&JSON.stringify(history).length>1024*1024)history.shift();',
+          '''mk306LimitCompatibility({history});''')
+          replace(' localStorage.setItem("mq4_profiles",projected);\n try{mk306WriteAuthorityWithQuotaFallback(doc)}',
+          ''' try{localStorage.setItem("mq4_profiles",projected)}
+           catch(error){
+            if(!mk306IsQuotaError(error)||!mk306ReclaimCompatibilityLocked())throw error;
+            doc.history=[];
+            localStorage.setItem("mq4_profiles",projected);
+           }
+           try{mk306WriteAuthorityWithQuotaFallback(doc)}''')
+          replace(' if(mkV877CorruptProfiles)throw Error("Profile recovery required");\n let remote=mk305ReconcileLegacy();',
+          ''' if(mkV877CorruptProfiles)throw Error("Profile recovery required");
+           mk306ReclaimCompatibilityLocked(MK306_COMPAT_HISTORY_CHARS);
+           let remote=mk305ReconcileLegacy();''')
+          replace(''' localStorage.setItem(MK305_PENDING_PREFIX+event.id,JSON.stringify(event));
+           mk305LocalProfiles=mk305Clone(local);
+           if(!navigator.locks?.request){mk305LastWrite=Promise.resolve(true);return mk305LastWrite}
+           mk305LastWrite=navigator.locks.request(MK305_PROFILE_LOCK,()=>{
+             const merged=mk305DrainWrites();'''.replace('   const merged','  const merged'),
+          ''' const persistEvent=()=>{
+            localStorage.setItem(MK305_PENDING_PREFIX+event.id,JSON.stringify(event));
+            mk305LocalProfiles=mk305Clone(local);
+           };
+           let deferred=false;
+           try{persistEvent()}catch(error){
+            if(!mk306IsQuotaError(error)||!navigator.locks?.request)throw error;
+            // Until the lock retry commits, the operation is NOT durable.
+            reportStorageError(error,true);deferred=true;
+           }
+           if(!navigator.locks?.request){mk305LastWrite=Promise.resolve(true);return mk305LastWrite}
+           mk305LastWrite=navigator.locks.request(MK305_PROFILE_LOCK,()=>{
+            if(deferred){
+             // A newer save includes the still-unsaved delta; do not replay this stale event.
+             if(serial!==mk305WriteSerial)return false;
+             if(mkV877CorruptProfiles)throw Error("Profile recovery required");
+             mk306ReclaimCompatibilityLocked();
+             persistEvent();
+            }
+            const merged=mk305DrainWrites();''')
+          replace('mk305ShowLegacyRescue();\nwindow.addEventListener(\'storage\',e=>{if(e.key?.startsWith(MK305_LEGACY_QUARANTINE))mk305ShowLegacyRescue()});',
+          '''mk305ShowLegacyRescue();
+          if(navigator.locks?.request&&!mkV877CorruptProfiles){
+           navigator.locks.request(MK305_PROFILE_LOCK,()=>mk306ReclaimCompatibilityLocked(MK306_COMPAT_HISTORY_CHARS))
+           .catch(error=>reportStorageError(error,false));
+          }
+          window.addEventListener('storage',e=>{if(e.key?.startsWith(MK305_LEGACY_QUARANTINE))mk305ShowLegacyRescue()});''')
+          # The exact current active draft is retried only after the locked reclaim succeeds.
+          replace('''    try{localStorage.setItem(mk872DraftKey(profileId),draftRaw)}
+              catch(error){''',
+          '''    const storageKey=mk872DraftKey(profileId),previousDraftRaw=localStorage.getItem(storageKey);
+              try{localStorage.setItem(storageKey,draftRaw)}
+              catch(error){''')
+          replace('''      mk306FailedDrafts.set(rescueKey,{profileId,attemptId:d.attemptId,raw:draftRaw});
+                try{reportStorageError(error,true)}catch(_){}''',
+          '''      mk306FailedDrafts.set(rescueKey,{profileId,attemptId:d.attemptId,raw:draftRaw});
+                try{reportStorageError(error,true)}catch(_){}
+                if(navigator.locks?.request&&!mkV877CorruptProfiles){
+                 navigator.locks.request(MK305_PROFILE_LOCK,()=>{
+                  if(mk306FailedDrafts.get(rescueKey)?.raw!==draftRaw||
+                     mk872ProfileId()!==profileId||localStorage.getItem(storageKey)!==previousDraftRaw||
+                     (type==='block'?(!mk872BlockActive()||blockSession.attemptId!==d.attemptId):
+                                     (!mk872QuickActive()||quickSession.recordId!==d.attemptId)))return;
+                  if(mk306ReclaimCompatibilityLocked())mk872PersistDraft();
+                 }).catch(e=>{try{reportStorageError(e,false)}catch(_){}});
+                }''')
+          p.write_bytes(s.encode("utf-8"))
+          digest = hashlib.sha256(p.read_bytes()).hexdigest()
+          sw = Path("sw.js")
+          v = sw.read_bytes()
+          assert v.count(expected.encode()) == 1
+          sw.write_bytes(v.replace(expected.encode(),digest.encode(),1))
+          print("HOTFIX_HTML_SHA256",digest)
+          
+          PY
+      - name: Install browser test dependencies
+        run: |
+          npm install --no-save --package-lock=false playwright@1.58.2
+          npx playwright install --with-deps chromium
+      - name: Native localStorage regression and persistent restart
+        run: |
+          cat > .v306-p0-test.cjs <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const fs=require('node:fs/promises');
+          const os=require('node:os');
+          const path=require('node:path');
+          (async()=>{
+           const dir=await fs.mkdtemp(path.join(os.tmpdir(),'mk306-p0-'));
+           let ctx;
+           try{
+            ctx=await chromium.launchPersistentContext(dir,{headless:true,serviceWorkers:'block'});
+            let p=ctx.pages()[0]||await ctx.newPage();
+            await p.goto('http://127.0.0.1:8765/');
+            await p.waitForFunction(()=>typeof mk305FlushWrites==='function'&&typeof mk854HistoryReady!=='undefined'&&mk854HistoryReady);
+            const fixture=await p.evaluate(async()=>{
+             await mk305FlushWrites();
+             state.coins=777;state.xp=123;save();if(!await mk305FlushWrites())throw Error('fixture save');
+             return navigator.locks.request(MK305_PROFILE_LOCK,()=>{
+              const doc=mk305ReadAuthority();
+              const current=JSON.stringify(doc.profiles),consumed=JSON.stringify(doc.consumed);
+              const mirror=localStorage.getItem('mq4_profiles');
+              const old={revision:'synthetic-old',profiles:JSON.parse(current)};
+              old.profiles[Object.keys(old.profiles)[0]].testPadding='h'.repeat(256*1024);
+              doc.history=[old];
+              localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));
+              localStorage.setItem('test-unrelated','keep');
+              const filler='__native_p0_capacity';
+              localStorage.setItem(filler,'');
+              let lo=0,hi=16*1024*1024;
+              while(lo<hi){const mid=Math.ceil((lo+hi)/2);try{localStorage.setItem(filler,'x'.repeat(mid));lo=mid}catch(e){if(e.name!=='QuotaExceededError')throw e;hi=mid-1}}
+              let quota=false;try{localStorage.setItem(filler,'x'.repeat(lo+1))}catch(e){if(e.name!=='QuotaExceededError')throw e;quota=true}
+              if(!quota)throw Error('native quota was not reached');
+              return {current,consumed,mirror,filler,name:currentProfile,id:state.profileId,revision:doc.revision};
+             });
+            });
+            const result=await p.evaluate(async f=>{
+             state.coins+=23;save();const ok=await mk305FlushWrites();
+             const doc=mk305ReadAuthority();
+             return {ok,profile:doc.profiles[f.name],history:doc.history.length,others:JSON.stringify(doc.consumed),unrelated:localStorage.getItem('test-unrelated'),mirror:localStorage.getItem('mq4_profiles')===mk305LegacyProjection(doc),pending:mk305PendingEvents().length};
+            },fixture);
+            assert.equal(result.ok,true);assert.equal(result.profile.coins,800);assert.equal(result.profile.xp,123);
+            assert.equal(result.profile.profileId,fixture.id);assert.equal(result.unrelated,'keep');assert.equal(result.mirror,true);assert.equal(result.pending,0);assert.equal(result.others,fixture.consumed);
+            const original=JSON.parse(fixture.current)[fixture.name];for(const k of ['inventory','equipped','courseProgress','questionHistory','attemptHistory','shopStats','acquisitionMetadata'])assert.deepEqual(result.profile[k],original[k],k);
+            console.log('NATIVE_QUOTA_PENDING_RETRY_PASS');
+            await p.evaluate(f=>localStorage.removeItem(f),fixture.filler);
+            await ctx.close();ctx=null;
+            ctx=await chromium.launchPersistentContext(dir,{headless:true,serviceWorkers:'block'});
+            p=ctx.pages()[0]||await ctx.newPage();await p.goto('http://127.0.0.1:8765/');
+            await p.waitForFunction(()=>typeof mk305ReadAuthority==='function'&&typeof mk854HistoryReady!=='undefined'&&mk854HistoryReady);
+            const restart=await p.evaluate(async f=>{await mk305FlushWrites();const d=mk305ReadAuthority();return {coins:d.profiles[f.name].coins,xp:d.profiles[f.name].xp,id:d.profiles[f.name].profileId,unrelated:localStorage.getItem('test-unrelated'),pending:mk305PendingEvents().length}},fixture);
+            assert.deepEqual(restart,{coins:800,xp:123,id:fixture.id,unrelated:'keep',pending:0});
+            console.log('PERSISTENT_BROWSER_RESTART_PASS');
+            const divergent=await p.evaluate(async()=>{
+             await mk305FlushWrites();
+             return navigator.locks.request(MK305_PROFILE_LOCK,()=>{
+              const doc=mk305ReadAuthority(),original=localStorage.getItem('mq4_profiles');
+              doc.history=[{revision:'synthetic-divergent',profiles:doc.profiles}];
+              localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));
+              const raw=localStorage.getItem(MK305_AUTHORITY_KEY);
+              localStorage.setItem('mq4_profiles',original+' ');
+              const changed=mk306ReclaimCompatibilityLocked();
+              const untouched=raw===localStorage.getItem(MK305_AUTHORITY_KEY);
+              localStorage.setItem('mq4_profiles',original);
+              return {changed,untouched};
+             });
+            });
+            assert.deepEqual(divergent,{changed:false,untouched:true});console.log('DIVERGENT_MIRROR_FAIL_CLOSED_PASS');
+           }finally{if(ctx)await ctx.close();await fs.rm(dir,{recursive:true,force:true})}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          
+          JS
+          python -m http.server 8765 --bind 127.0.0.1 >/tmp/mk306-p0-http.log 2>&1 &
+          node .v306-p0-test.cjs
+      - name: Upload verified candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: v306-p0-capacity-tested
+          path: |
+            index.html
+            sw.js
+          if-no-files-found: error
+      - name: Commit only the tested runtime to the isolated branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html sw.js
+          git commit -m "fix(v306): reclaim obsolete compatibility checkpoints before quota retry"
+          git push origin HEAD:refs/heads/fix/v306-quota-p0-capacity
