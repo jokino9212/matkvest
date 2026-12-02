@@ -9948,6 +9948,22 @@ function mk305QuarantineLegacy(raw){
 function mk306IsQuotaError(error){
  return error?.name==="QuotaExceededError"||error?.name==="NS_ERROR_DOM_QUOTA_REACHED";
 }
+// Only compatibility checkpoints are disposable. Current profiles and receipts are not.
+const MK306_COMPAT_HISTORY_CHARS=65536;
+function mk306LimitCompatibility(doc,limit=MK306_COMPAT_HISTORY_CHARS){
+ const count=doc.history.length;
+ while(doc.history.length&&(doc.history.length>2||JSON.stringify(doc.history).length>limit))doc.history.shift();
+ return doc.history.length!==count;
+}
+// Call only while holding MK305_PROFILE_LOCK. Do not alter a divergent legacy
+// mirror or the revision, current profiles, consumed IDs, pending events or drafts.
+function mk306ReclaimCompatibilityLocked(limit=0){
+ const doc=mk305ReadAuthority();
+ if(!doc||localStorage.getItem("mq4_profiles")!==mk305LegacyProjection(doc))return false;
+ if(!mk306LimitCompatibility(doc,limit))return false;
+ localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));
+ return true;
+}
 function mk306WriteAuthorityWithQuotaFallback(doc){
  for(;;){
   try{localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));return}
@@ -9989,13 +10005,18 @@ function mk305PublishProfiles(next,{consumed=null,reconciledRaw=null,replacement
  const history=replacement?[]:[...old.history,{revision:old.revision,profiles:old.profiles}].slice(-16);
  // The bounded compatibility window never compromises the protected current state.
  // Older or ambiguous legacy snapshots are quarantined instead of guessed.
- while(history.length&&JSON.stringify(history).length>1024*1024)history.shift();
+ mk306LimitCompatibility({history});
  const doc={schema:1,revision:crypto.randomUUID(),profiles:clean,history,
   consumed:nextConsumed};
  const projected=mk305LegacyProjection(doc);
  // Write the compatibility projection first, then commit the authoritative record.
  // If the latter fails, restore only our own projection; never roll back a third-party write.
- localStorage.setItem("mq4_profiles",projected);
+ try{localStorage.setItem("mq4_profiles",projected)}
+ catch(error){
+  if(!mk306IsQuotaError(error)||!mk306ReclaimCompatibilityLocked())throw error;
+  doc.history=[];
+  localStorage.setItem("mq4_profiles",projected);
+ }
  try{mk306WriteAuthorityWithQuotaFallback(doc)}
  catch(e){
   if(localStorage.getItem("mq4_profiles")===projected){
@@ -10194,6 +10215,7 @@ function mk305PendingEvents(){
 }
 function mk305DrainWrites(){
  if(mkV877CorruptProfiles)throw Error("Profile recovery required");
+ mk306ReclaimCompatibilityLocked(MK306_COMPAT_HISTORY_CHARS);
  let remote=mk305ReconcileLegacy();
  for(const {key,event} of mk305PendingEvents()){
   const merged=mk305MergeProfiles(event.base,event.local,remote,event.id);
@@ -10214,10 +10236,25 @@ function mk305QueueProtectedWrite(value){
  const event=mk305EventSnapshot(base,local,name);
  // Synchronous durability, even when the lock callback is cancelled by navigation.
  // On quota failure the old baseline remains intact and the caller sees the failure.
- localStorage.setItem(MK305_PENDING_PREFIX+event.id,JSON.stringify(event));
- mk305LocalProfiles=mk305Clone(local);
+ const persistEvent=()=>{
+  localStorage.setItem(MK305_PENDING_PREFIX+event.id,JSON.stringify(event));
+  mk305LocalProfiles=mk305Clone(local);
+ };
+ let deferred=false;
+ try{persistEvent()}catch(error){
+  if(!mk306IsQuotaError(error)||!navigator.locks?.request)throw error;
+  // Until the lock retry commits, the operation is NOT durable.
+  reportStorageError(error,true);deferred=true;
+ }
  if(!navigator.locks?.request){mk305LastWrite=Promise.resolve(true);return mk305LastWrite}
  mk305LastWrite=navigator.locks.request(MK305_PROFILE_LOCK,()=>{
+  if(deferred){
+   // A newer save includes the still-unsaved delta; do not replay this stale event.
+   if(serial!==mk305WriteSerial)return false;
+   if(mkV877CorruptProfiles)throw Error("Profile recovery required");
+   mk306ReclaimCompatibilityLocked();
+   persistEvent();
+  }
   const merged=mk305DrainWrites();
   if(serial===mk305WriteSerial&&currentProfile===name&&mk305Same(state,local[name])&&mk305Same(profiles,local)&&merged[name]){
    profiles=mk305Clone(merged);state={...EMPTY_STATE,...mk305Clone(merged[name])};mk305LocalProfiles=mk305Clone(merged);
@@ -28439,11 +28476,21 @@ function mk872PersistDraft(){
    updatedAt:Date.now(),title:type==='block'?attemptTitle(blockSession.key):(quickMeta(quickTrainerId)?.title||'Быстрый тренажёр'),
    view:type==='block'?mk872ExerciseView(node,!blockSession.currentItem):null,values};
      const draftRaw=JSON.stringify(d),rescueKey=JSON.stringify([profileId,d.attemptId]);
-   try{localStorage.setItem(mk872DraftKey(profileId),draftRaw)}
-   catch(error){
+    const storageKey=mk872DraftKey(profileId),previousDraftRaw=localStorage.getItem(storageKey);
+    try{localStorage.setItem(storageKey,draftRaw)}
+    catch(error){
     if(mk306IsQuotaError(error)){
-     mk306FailedDrafts.set(rescueKey,{profileId,attemptId:d.attemptId,raw:draftRaw});
-     try{reportStorageError(error,true)}catch(_){}
+      mk306FailedDrafts.set(rescueKey,{profileId,attemptId:d.attemptId,raw:draftRaw});
+      try{reportStorageError(error,true)}catch(_){}
+      if(navigator.locks?.request&&!mkV877CorruptProfiles){
+       navigator.locks.request(MK305_PROFILE_LOCK,()=>{
+        if(mk306FailedDrafts.get(rescueKey)?.raw!==draftRaw||
+           mk872ProfileId()!==profileId||localStorage.getItem(storageKey)!==previousDraftRaw||
+           (type==='block'?(!mk872BlockActive()||blockSession.attemptId!==d.attemptId):
+                           (!mk872QuickActive()||quickSession.recordId!==d.attemptId)))return;
+        if(mk306ReclaimCompatibilityLocked())mk872PersistDraft();
+       }).catch(e=>{try{reportStorageError(e,false)}catch(_){}});
+      }
     }
     throw error;
    }
@@ -42834,6 +42881,10 @@ replaceWithPendingImport=function(){
 const MK305_BUY_LOCKED=buyShopItem;
 buyShopItem=function(type,id){return mk305WithProfileTransaction(()=>MK305_BUY_LOCKED(type,id))};
 mk305ShowLegacyRescue();
+if(navigator.locks?.request&&!mkV877CorruptProfiles){
+ navigator.locks.request(MK305_PROFILE_LOCK,()=>mk306ReclaimCompatibilityLocked(MK306_COMPAT_HISTORY_CHARS))
+ .catch(error=>reportStorageError(error,false));
+}
 window.addEventListener('storage',e=>{if(e.key?.startsWith(MK305_LEGACY_QUARANTINE))mk305ShowLegacyRescue()});
 mountAppHeader();
 mountRewardNotice();

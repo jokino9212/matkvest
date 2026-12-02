@@ -1,5 +1,5 @@
 const CACHE_NAME = "matkvest-iphone-v306";
-const APP_BUILD_HASH = "7201badeca19eb02b706a6191ad8573e8901d463f8717d8d66628003384ba03b";
+const APP_BUILD_HASH = "89b0dc05ec536b9e8d3b19880cb37da6e09d2ceb04f94d121fe8979cd2fbe13a";
 // Identify the actual controlling worker, not merely a downloaded cache snapshot.
 self.addEventListener('message', event => {
   if (event.data?.type !== 'MK306_QUOTA_BUILD' || !event.ports?.[0]) return;
