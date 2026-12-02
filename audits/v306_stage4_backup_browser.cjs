@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs/promises');
 const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
 const {ready}=require('./v306_bootstrap_test_helpers.cjs');
 withMatkvestBrowser(async(browser,url)=>{
- const group=process.argv[2];assert(['export','replace','merge'].includes(group));
+ const group=process.argv[2];assert(['export','replace','merge','draft'].includes(group));
  const ctx=await browser.newContext({serviceWorkers:'block',acceptDownloads:true});
  try{
   const fresh=async()=>{const p=await ctx.newPage();await p.goto(url);await ready(p);return p};
@@ -19,6 +19,23 @@ withMatkvestBrowser(async(browser,url)=>{
    assert.deepEqual(file.drafts,latest.drafts);
    const one=await a.evaluate(()=>mk306MakeVerifiedBackup('current'));assert.equal(Object.keys(one.profiles).length,1);assert(!Object.hasOwn(one,'teacherSettings'));
    console.log('PASS_STAGE4_VERIFIED_EXPORT',file.currentProfile);
+  }else if(group==='draft'){
+   const fixture=await a.evaluate(async()=>{
+    startG7QuizStage('g7:rational_numbers_forms',0);
+    if(!mk872PersistDraft()||!await mk305FlushWrites())throw Error('draft not committed');
+    const d=mk872ReadDraft(),backup=await mk306MakeVerifiedBackup('all');
+    if(!backup.drafts.some(r=>r.key===mk872DraftKey()&&JSON.parse(r.raw).attemptId===d.attemptId))throw Error('missing exported draft');
+    return {backup,id:d.profileId,attempt:d.attemptId,key:d.key,coins:state.coins,xp:state.xp};
+   });
+   await a.reload({waitUntil:'domcontentloaded'});await ready(a);
+   // Explicit full restore from the exported file, with matching draft identity.
+   const old=await a.evaluate(()=>mk306Runtime.inspectRecovery());
+   const navigation=a.waitForEvent('framenavigated',{predicate:f=>f===a.mainFrame()});navigation.catch(()=>{});
+   await a.evaluate(async({data,token})=>{const r=await mk306Runtime.restoreFull(data,token);if(!r.committed)throw Error('restore failed');location.reload()},{data:fixture.backup,token:old.token}).catch(e=>{if(!String(e).includes('Execution context was destroyed'))throw e});
+   await navigation;await ready(a);
+   const saved=await a.evaluate(()=>{const d=mk872ReadDraft();return {id:d?.profileId,attempt:d?.attemptId,key:d?.key,usable:mk872DraftUsable(d),coins:state.coins,xp:state.xp}});
+   assert.deepEqual(saved,{id:fixture.id,attempt:fixture.attempt,key:fixture.key,usable:true,coins:fixture.coins,xp:fixture.xp});
+   console.log('PASS_STAGE4_EXPORTED_DRAFT_RESTORE',fixture.attempt);
   }else if(group==='replace'){
    await a.evaluate(async()=>{pendingImport=await mk306MakeVerifiedBackup('all');await confirmReplaceImport()});
    const old=await a.evaluate(()=>mk306Runtime.inspectRecovery());

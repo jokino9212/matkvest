@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [replace, legacy-pending, native, abort, merge]
+        group: [replace, legacy-pending, native, abort, merge, draft, schema-fence, migration]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,7 +24,9 @@ jobs:
       - run: python3 audits/g7_stage12_sync_pwa.py --check
       - run: |
           case "${{ matrix.group }}" in
-            export|replace|merge) node audits/v306_stage4_backup_browser.cjs "${{ matrix.group }}" ;;
+            export|replace|merge|draft) node audits/v306_stage4_backup_browser.cjs "${{ matrix.group }}" ;;
+            schema-fence) node audits/v306_stage4_schema_fence_browser.cjs ;;
+            migration) node audits/v306_idb_frontend_browser.cjs ;;
             legacy-pending) node audits/v306_stage4_legacy_pending_browser.cjs ;;
             *) node audits/v306_stage4_recovery_browser.cjs "${{ matrix.group }}" ;;
           esac

@@ -25,7 +25,9 @@ async function digest(rows){
 }
 function open(){
  return new Promise((ok,bad)=>{
-  const req=indexedDB.open(DB,2);let failed=false;
+  // Version 3 is a storage-level writer fence: already-open v30601–04 tabs
+  // cannot reopen this authority with their old version-2 runtime.
+  const req=indexedDB.open(DB,3);let failed=false;
   req.onupgradeneeded=()=>{const db=req.result;if(!db.objectStoreNames.contains(STORE))db.createObjectStore(STORE,{keyPath:"hash"});if(!db.objectStoreNames.contains(LIVE))db.createObjectStore(LIVE);};
   req.onerror=()=>bad(req.error);
   req.onblocked=()=>{failed=true;bad(Error("IDB_BLOCKED"))};

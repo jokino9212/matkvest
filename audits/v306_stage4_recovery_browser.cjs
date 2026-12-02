@@ -16,7 +16,7 @@ withMatkvestBrowser(async(browser,url)=>{
    const first=await ctx.newPage();await first.goto(url);await ready(first);await first.close();
    if(group==='divergence')await seed.evaluate(raw=>localStorage.setItem('mq4_profiles',raw),corrupt);
    else await seed.evaluate(()=>new Promise((resolve,reject)=>{
-    const req=indexedDB.open('matkvest-v306-profile-migration',2);req.onsuccess=()=>{
+    const req=indexedDB.open('matkvest-v306-profile-migration',3);req.onsuccess=()=>{
      const db=req.result,tx=db.transaction('live','readwrite'),st=tx.objectStore('live'),get=st.get('authority');
      get.onsuccess=()=>{const row=get.result;row.rows.push({key:'mq4_profiles',raw:'CORRUPTED'});st.put(row,'authority')};tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>reject(tx.error)
     };req.onerror=()=>reject(req.error)
