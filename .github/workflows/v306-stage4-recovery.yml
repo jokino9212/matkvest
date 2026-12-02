@@ -2,6 +2,10 @@ name: v306 stage 4 recovery
 on:
   push:
     branches: [fix/v306-stage4-recovery]
+    paths-ignore:
+      - '.github/workflows/v306-stage4-pin.yml'
+      - '.github/workflows/v306-stage4-recovery.yml'
+      - 'audits/v306_stage4_checkpoint.md'
   workflow_dispatch:
 permissions:
   contents: read

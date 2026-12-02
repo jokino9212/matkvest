@@ -1,0 +1,42 @@
+name: v306 stage 4 pin accepted frontend
+on:
+  push:
+    branches: [fix/v306-stage4-recovery]
+    paths: ['.github/workflows/v306-stage4-pin.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  pin:
+    if: github.ref == 'refs/heads/fix/v306-stage4-recovery'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Materialize exact accepted frontend
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run view 46920710880 --json conclusion,headSha --jq 'select(.conclusion=="success" and .headSha=="ce6183ee3e873902f59fea6bbd0a0264daf6ee1d") | .headSha' | grep -Fx 'ce6183ee3e873902f59fea6bbd0a0264daf6ee1d'
+          gh run view 46920509814 --json conclusion,headSha --jq 'select(.conclusion=="success" and .headSha=="bab8d70fcc49be1bbfca81db4fba5a039f76f1ca") | .headSha' | grep -Fx bab8d70fcc49be1bbfca81db4fba5a039f76f1ca
+          python3 audits/v306_stage4_materialize.py
+          echo '20dee547e85788b809b0cb377ded1e189ca09d60e1a5e989116c75b48975f9bd  index.html' | sha256sum -c
+          python3 audits/g7_stage12_sync_pwa.py --check
+          sha256sum index.html sw.js
+          git diff --exit-code -- g8-textbook.js
+      - name: Commit only on working branch
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/fix/v306-stage4-recovery
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" = "$GITHUB_SHA"
+          git add -- index.html sw.js
+          test "$(git diff --cached --name-only | sort | tr '\n' ' ')" = "index.html sw.js "
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Pin exact accepted v30605 frontend from stage 4 CI 46920710880"
+          git push origin HEAD:refs/heads/fix/v306-stage4-recovery
+          echo "STAGE4_PINNED_HEAD $(git rev-parse HEAD)"
