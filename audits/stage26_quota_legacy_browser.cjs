@@ -49,21 +49,24 @@ async function main(browser,url){
        if(String(key)==='mq4_profiles')throw new DOMException('Storage quota full','QuotaExceededError');
        return original.call(this,key,value);
      };
-     let failed,message,rawAfter,authorityAfter,pending;
+     let failed,message,rawAfter,authorityAfter,pending,warningBefore;
      try{
        state.coins+=1;save();failed=await mk305FlushWrites();
        message=document.getElementById('rewardPop')?.textContent||'';
        rawAfter=localStorage.getItem('mq4_profiles');authorityAfter=localStorage.getItem('mq4_v305_authority');
        pending=Object.keys(localStorage).filter(k=>k.startsWith('mq4_v305_pending:')).length;
+       warningBefore=!!document.getElementById('mk306-quota-rescue');
      }finally{Storage.prototype.setItem=original}
      save();const recovered=await mk305FlushWrites();
-     return {before:rawBefore,after:rawAfter,authorityBefore,authorityAfter,failed,recovered,pending,message,
+     return {before:rawBefore,after:rawAfter,authorityBefore,authorityAfter,failed,recovered,pending,message,warningBefore,warningAfter:!!document.getElementById('mk306-quota-rescue'),
        afterRecovery:JSON.parse(localStorage.getItem('mq4_profiles')||'{}')[currentProfile]?.coins,
        memoryCoins:state.coins};
    });
    assert.equal(quota.after,quota.before,'Quota failure overwrote last good profile');
    assert.equal(quota.authorityAfter,quota.authorityBefore,'Quota failure overwrote protected authority');
    assert.equal(quota.failed,false);assert.equal(quota.recovered,true);assert(quota.pending>0,'failed save lost pending event');
+   assert.equal(quota.warningBefore,true,'Missing persistent failure warning');
+   assert.equal(quota.warningAfter,false,'Recovered storage warning still blocks UI');
    assert(/не удалось сохранить/i.test(quota.message),'Missing storage failure user warning: '+quota.message);
    assert.equal(quota.afterRecovery,249,'Saving not recovered after storage became available');
    await page.reload({waitUntil:'domcontentloaded'});
