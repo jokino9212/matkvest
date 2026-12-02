@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [profiles, pin, achievement-replay]
+        group: [reroll, purchase, isolation, learning, atomic, profiles]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,6 +27,10 @@ jobs:
           case "${{ matrix.group }}" in
             types) node audits/v306_stage3_chest_types_browser.cjs ;;
             profiles|pin|achievement|achievement-replay) node audits/v306_stage3_profiles_browser.cjs "${{ matrix.group }}" ;;
+            reroll|purchase) node audits/v306_stage3_remaining_browser.cjs "${{ matrix.group }}" ;;
+            isolation) node audits/stage25_profile_isolation_browser.cjs ;;
+            learning) node audits/v306_stage2_quick_browser.cjs ;;
+            atomic) node audits/v306_stage2_atomic_batch_browser.cjs ;;
             quest) node audits/v306_stage3_quest_browser.cjs ;;
             presentation) node audits/v306_stage3_presentation_browser.cjs ;;
             *) node audits/v306_stage3_economy_browser.cjs "${{ matrix.group }}" ;;

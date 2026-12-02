@@ -152,6 +152,29 @@ s=once(s,' return {id:crypto.randomUUID(),writer:MK305_WRITER,seq,at,name,base:b
   }
  }catch(e){if(!(e instanceof ReferenceError))throw e}
  return {id:crypto.randomUUID(),writer:MK305_WRITER,seq,at,name,base:b,local:l,achievementRewards};''')
+# Reroll consumes the same profile-wide free entitlement under the lock.
+s=once(s,'function performQuestReroll(instanceId){','function performQuestReroll(instanceId){return mk305WithProfileTransaction(()=>mk306QuestRerollLocked(instanceId))}\nfunction mk306QuestRerollLocked(instanceId){')
+s=once(s,'if(!q||q.status!=="active"||qs.rerollUsed)return closeModal();','if(!q||q.status!=="active"||qs.rerollUsed){if(!mk306Runtime.defer(()=>closeModal()))closeModal();return null}')
+s=once(s,'persistQuestsOnly({touch:true});closeModal();openQuests();rewardPop("Квест заменён")','persistQuestsOnly({touch:true});const present=()=>{closeModal();openQuests();rewardPop("Квест заменён")};if(!mk306Runtime.defer(present))present();return {instanceId,replacementId:replacement.id}')
+# Select a profile by captured immutable ID, not by a stale name/index.
+# The existing outer learning guard remains synchronous.
+s=replace_region(s,'function selectProfile(i){','function createProfile(){','''async function selectProfile(i){
+ const name=window._profileNames?.[i],id=profiles[name]?.profileId;if(!id)return false;
+ const result=await mk306ProfileMutation(()=>{
+  const hit=findProfileById(id);if(!hit)return false;
+  currentProfile=hit.name;state={...mk305Clone(EMPTY_STATE),...mk305Clone(hit.profile)};
+  save();return true;
+ });
+ if(result){closeModal();setTimeout(mk872OfferResume,0)}
+ return !!result;
+}''')
+s=once(s,' const result=MK872_SELECT_PROFILE(i);setTimeout(mk872OfferResume,0);return result;',' return MK872_SELECT_PROFILE(i);')
+# Avoid an async PIN read error leaving a previously unlocked teacher session active.
+s=once(s,' const live=await mk306Runtime.readVerifiedLive();\n const raw=live.rows.find(r=>r.key===APP_SETTINGS_KEY)?.raw;\n appSettings=JSON.parse(raw||"{}");teacherSettings=normalizeTeacherSettings(appSettings.teacherSettings);',''' try{
+  const live=await mk306Runtime.readVerifiedLive();
+  const raw=live.rows.find(r=>r.key===APP_SETTINGS_KEY)?.raw;
+  appSettings=JSON.parse(raw||"{}");teacherSettings=normalizeTeacherSettings(appSettings.teacherSettings);
+ }catch(e){teacherUnlocked=false;mk306Runtime.fail(e);return false}''')
 # The embedded drain is a separate JSON string built from the original core.
 legacy=subprocess.check_output(['git','show','0f26a4911b1632a9f15ef2e84aacf2078dcb2948:index.html'],cwd=root).decode()
 core=legacy[legacy.index('const MK305_PROFILE_LOCK='):legacy.index('function mk305FlushWrites()')]
