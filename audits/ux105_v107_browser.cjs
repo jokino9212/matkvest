@@ -61,8 +61,9 @@ for(const width of [320,390,768,1280]){
   if(width===320){
    await page.locator('#modal .shop-icon').filter({has:page.locator('img[src="'+src+'"]')}).first().click();
    await page.waitForFunction(()=>document.querySelector('#mk872AvatarViewer')?.classList.contains('mk872-open'));
-   const full=await page.evaluate(source=>{
+   const full=await page.evaluate(async source=>{
     const img=document.querySelector('#mk872AvatarViewer img[src="'+source+'"]');
+    if(img)await img.decode();
     return {ready:img?.naturalWidth===640,fit:img?getComputedStyle(img).objectFit:''};
    },src);
    assert(full.ready&&full.fit==='contain','Broken fullscreen item '+item.id);

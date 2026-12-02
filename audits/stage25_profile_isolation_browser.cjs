@@ -10,7 +10,7 @@ async function main(){
  let fails=0;
  try{
   for(const width of [320,390,768]){
-   const context=await browser.newContext({viewport:{width,height:780},isMobile:width<500,hasTouch:width<500});
+   const context=await browser.newContext({viewport:{width,height:780},isMobile:width<500,hasTouch:width<500,serviceWorkers:'block'});
    const page=await context.newPage(),errors=[];
    page.on('pageerror',e=>errors.push(String(e.message||e)));
    try{

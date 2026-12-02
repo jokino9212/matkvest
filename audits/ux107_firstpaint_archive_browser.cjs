@@ -73,16 +73,17 @@ const output='audits/ux107_firstpaint_archive_output';fs.mkdirSync(output,{recur
   await page.evaluate(()=>{openCollection();mk873CollectionSwitch('archive')});
   const archive=await page.evaluate(()=>{
    const node=document.querySelector('#mk872CollectionContent');
-   return {text:node?.textContent||'',action:!!node?.querySelector('.mk-ux107-old-pets button[onclick*="pet_cat"]'),
+   return {text:node?.textContent||'',action:[...node?.querySelectorAll('.mk-ux107-old-pets button')||[]].some(b=>/Продать/.test(b.textContent)),
     avatars:typeof mk873ArchiveRows==='function'};
   });
   assert(archive.avatars&&archive.text.includes('История старых питомцев')&&archive.text.includes('Кот'),
    'Original purchased pet missing from archive history '+JSON.stringify(archive));
   assert(archive.action,'Legacy pet sale button missing');
   await page.screenshot({path:output+'/legacy_archive_'+width+'.png',animations:'disabled'});
-  await page.evaluate(()=>mk865OpenSellDialog('pets','pet_cat'));
+  const saleButton=page.locator('#mk872CollectionContent .mk-ux107-old-pets').getByRole('button',{name:/Продать/}).first();
+  await saleButton.click();
   assert(await page.locator('#mk865SaleOverlay').getByText('Продать сейчас').count()>0,'Existing refund dialog missing');
-  await page.evaluate(()=>mk865SellItem('pets','pet_cat',0.4));
+  await page.evaluate(async()=>{await mk865SellItem('pets','pet_cat',0.4);return mk305FlushWrites()});
   const sold=await page.evaluate(()=>({coins:state.coins,inventory:state.inventory.pets.slice(),pet:state.equipped.pet,
    sales:state.saleHistory.filter(x=>x.type==='pets'&&x.id==='pet_cat').length}));
   assert.equal(sold.coins,776,'Not returning exactly 40% of 390 original paid coins');

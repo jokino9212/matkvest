@@ -1,4 +1,5 @@
 'use strict';
+const {ready}=require('./v306_bootstrap_test_helpers.cjs');
 const assert=require('node:assert/strict');
 const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
 const {execFileSync}=require('node:child_process');
@@ -11,6 +12,7 @@ async function seedLegacy(page,url,seed){
  const result=await page.evaluate(seed);
  await page.unroute(oldRoute);
  await page.reload({waitUntil:'domcontentloaded'});
+ await ready(page);
  await page.evaluate(()=>mk305FlushWrites());
  return result;
 }
@@ -27,6 +29,9 @@ async function main(browser,url){
     localStorage.removeItem('mq4_profiles');
     localStorage.setItem('mq4_current_profile','Старый ученик');
     localStorage.setItem('mq4',JSON.stringify(old));
+    let lo=0,hi=8*1024*1024;while(hi-lo>1){let n=(lo+hi)>>1;try{localStorage.setItem('test-native-quota','x'.repeat(n));lo=n}catch(e){if(e.name!=='QuotaExceededError')throw e;hi=n}}
+    let full=false;try{localStorage.setItem('mq4_v305_authority','x'.repeat(2048))}catch(e){full=e.name==='QuotaExceededError'}
+    if(!full)throw Error('Native quota not exercised');
     return old;
    });
    await page.evaluate(()=>{save();return mk305FlushWrites()});
@@ -41,42 +46,22 @@ async function main(browser,url){
    assert(migrated.id?.startsWith('student_'),'Missing migrated profile ID');
    assert.equal(migrated.progress?.[0],4,'Lost old stage progress');
    assert.equal(migrated.persisted,612,'Migration not persisted');
-   const quota=await page.evaluate(async()=>{
-     const original=Storage.prototype.setItem;
-     const rawBefore=localStorage.getItem('mq4_profiles');
-     const authorityBefore=localStorage.getItem('mq4_v305_authority');
-     Storage.prototype.setItem=function(key,value){
-       if(String(key)==='mq4_profiles')throw new DOMException('Storage quota full','QuotaExceededError');
-       return original.call(this,key,value);
-     };
-     let failed,message,rawAfter,authorityAfter,pending,warningBefore;
-     try{
-       state.coins+=1;save();failed=await mk305FlushWrites();
-       message=document.getElementById('rewardPop')?.textContent||'';
-       rawAfter=localStorage.getItem('mq4_profiles');authorityAfter=localStorage.getItem('mq4_v305_authority');
-       pending=Object.keys(localStorage).filter(k=>k.startsWith('mq4_v305_pending:')).length;
-       warningBefore=!!document.getElementById('mk306-quota-rescue');
-     }finally{Storage.prototype.setItem=original}
-     save();const recovered=await mk305FlushWrites();
-     return {before:rawBefore,after:rawAfter,authorityBefore,authorityAfter,failed,recovered,pending,message,warningBefore,warningAfter:!!document.getElementById('mk306-quota-rescue'),
-       afterRecovery:JSON.parse(localStorage.getItem('mq4_profiles')||'{}')[currentProfile]?.coins,
-       memoryCoins:state.coins};
+   const result=await page.evaluate(async()=>{
+    const original=JSON.stringify(mk306Runtime.original()),before=await mk306Runtime.readVerifiedLive();
+    state.coins+=1;save();const ok=await mk305FlushWrites();
+    const after=await mk306Runtime.readVerifiedLive(),get=(row,key)=>row.rows.find(r=>r.key===key)?.raw;
+    return {ok,originalIntact:JSON.stringify(mk306Runtime.original())===original,old:JSON.parse(get(before,'mq4_v305_authority')).profiles[currentProfile].coins,next:JSON.parse(get(after,'mq4_v305_authority')).profiles[currentProfile].coins,warning:!!document.getElementById('mk306-quota-rescue')||!!document.getElementById('mk306-idb-failure')};
    });
-   assert.equal(quota.after,quota.before,'Quota failure overwrote last good profile');
-   assert.equal(quota.authorityAfter,quota.authorityBefore,'Quota failure overwrote protected authority');
-   assert.equal(quota.failed,false);assert.equal(quota.recovered,true);assert(quota.pending>0,'failed save lost pending event');
-   assert.equal(quota.warningBefore,true,'Missing persistent failure warning');
-   assert.equal(quota.warningAfter,false,'Recovered storage warning still blocks UI');
-   assert(/не удалось сохранить/i.test(quota.message),'Missing storage failure user warning: '+quota.message);
-   assert.equal(quota.afterRecovery,249,'Saving not recovered after storage became available');
+   assert.deepEqual(result,{ok:true,originalIntact:true,old:248,next:249,warning:false});
    await page.reload({waitUntil:'domcontentloaded'});
+   await ready(page);
    const final=await page.evaluate(()=>({profile:currentProfile,xp:state.xp,coins:state.coins,
       progress:state.courseProgress['g4:numbers']?.best?.[0],id:state.profileId}));
    assert.equal(final.coins,249);
    assert.equal(final.progress,4);
    assert.equal(final.xp,612);
    assert.equal(final.id,migrated.id);
-   console.log('PASS_STAGE26_QUOTA_LEGACY',JSON.stringify({width,migrated,quota:{message:quota.message,lastGoodRetained:true},final}));
+   console.log('PASS_STAGE26_QUOTA_LEGACY',JSON.stringify({width,migrated,quota:result,final}));
   }catch(e){failures++;console.error('FAIL_STAGE26_QUOTA_LEGACY',JSON.stringify({width,error:String(e),stack:String(e.stack||'').slice(0,1200)}))}
   await context.close();
  }

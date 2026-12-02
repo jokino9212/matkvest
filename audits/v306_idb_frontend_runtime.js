@@ -5,6 +5,7 @@ const native=root.localStorage, api=root.mk306IdbMigration;
 const relevant=k=>k==="mq4"||k.startsWith("mq4_")||k.startsWith("mk872_learning_draft_v1_")||k==="mk_v877_corrupt_profiles_rescue"||k==="mq5_full"||k==="mq_dev_mode_enabled_870";
 let committed=new Map(), active=null, pending=0, critical=0, fatal=null, tail=Promise.resolve(), ready=false;
 const overlays=new Map(), failedOperations=[];
+let stagedBatch=null;
 const fromView=view=>new Map(Object.keys(view).map(k=>[k,view.getItem(k)]));
 const nativeRows=()=>Object.keys(native).sort().map(key=>({key,raw:native.getItem(key)}));
 function renderFatal(){
@@ -29,6 +30,8 @@ function settle(){
  if(!pending&&!fatal){try{if(typeof mk306MaybeDismissQuotaRescue==="function")mk306MaybeDismissQuotaRescue()}catch(_){}}
 }
 function run(fn){
+ // A non-batched operation is an ordering fence for synchronous learning writes.
+ stagedBatch=null;
  pending++;
  const task=tail.then(async()=>{
   if(fatal)throw fatal;
@@ -49,6 +52,28 @@ function run(fn){
  tail=task.catch(fail).finally(()=>{pending--;settle()});
  return task;
 }
+// A synchronous learner action may save its profile and draft separately.
+// Put the replayable profile event and draft changes into one verified IDB
+// commit, preserving invocation order; a failing callback aborts the whole batch.
+// The subsequent profile drain remains replayable after an abrupt restart.
+function stage(fn){
+ if(!stagedBatch){
+  const batch={jobs:[],task:null};
+  batch.task=run(view=>{
+   if(stagedBatch===batch)stagedBatch=null;
+   return batch.jobs.map(job=>{
+    const value=job(view);
+    if(value&&typeof value.then==="function")throw Error("ASYNC_STAGED_CALLBACK");
+    return value;
+   });
+  });
+  stagedBatch=batch;
+  batch.task.catch(()=>{if(stagedBatch===batch)stagedBatch=null});
+ }
+ const batch=stagedBatch,index=batch.jobs.length;
+ batch.jobs.push(fn);
+ return batch.task.then(results=>results[index]);
+}
 function runCritical(fn){
  critical++;updateBusy();
  return run(fn).finally(()=>{critical--;updateBusy()});
@@ -67,7 +92,7 @@ function change(key,raw){
  if(active){if(raw===null)active.view.removeItem(key);else active.view.setItem(key,raw);return}
  const expected=getItem(key);if(expected===raw)return;
  const token={raw};overlays.set(key,token);
- run(view=>{
+ stage(view=>{
   const actual=view.getItem(key);
   if(actual!==expected&&actual!==raw)throw Error("CONCURRENT_STORAGE_CHANGE:"+key);
   if(raw===null)view.removeItem(key);else view.setItem(key,raw);
@@ -103,7 +128,7 @@ async function boot(drain){
  Object.defineProperty(root,"localStorage",{configurable:true,get:()=>facade});
 }
 root.mk306Runtime=Object.freeze({
- boot,installGuards,run,runCritical,defer,flush,fail,
+ boot,installGuards,run,stage,runCritical,defer,flush,fail,
  unresolved:()=>!!fatal||pending>0,
  recordFailure:(event)=>{failedOperations.push(event)},
  original:nativeRows,

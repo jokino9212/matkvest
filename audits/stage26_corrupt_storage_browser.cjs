@@ -1,4 +1,5 @@
 'use strict';
+const {ready}=require('./v306_bootstrap_test_helpers.cjs');
 const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
 const {execFileSync}=require('node:child_process');
 const assert=require('node:assert/strict');
@@ -29,7 +30,8 @@ async function main(browser,url){
   await page.unroute(oldRoute);
   // Migrate on the same origin; never delete a real protected record to prepare a test.
   await page.reload({waitUntil:'domcontentloaded'});
-  await page.evaluate(()=>mk305FlushWrites());
+  await ready(page);
+ await page.evaluate(()=>mk305FlushWrites());
   const valid=await page.evaluate(({a,b})=>({
    current:currentProfile,xp:state.xp,coins:state.coins,
    profiles:Object.keys(profiles).sort(),

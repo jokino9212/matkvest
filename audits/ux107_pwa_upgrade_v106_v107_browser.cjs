@@ -1,4 +1,5 @@
 'use strict';
+const {gotoApp,reloadApp}=require('./v306_test_navigation.cjs');
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
 const http = require('node:http');
@@ -63,9 +64,9 @@ async function scenario(browser, origin, width) {
   const errors = [];
   page.on('pageerror', e => errors.push(String(e.message || e)));
   try {
-    await page.goto(origin,{waitUntil:'domcontentloaded'});
+    await gotoApp(page,origin,{waitUntil:'domcontentloaded'});
     await page.evaluate(() => navigator.serviceWorker.ready);
-    await page.reload({waitUntil:'domcontentloaded'});
+    await reloadApp(page,{waitUntil:'domcontentloaded'});
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     const seeded = await page.evaluate(() => {
       const a=ensureProfileIdentity({...EMPTY_STATE,xp:321,coins:789,
@@ -76,7 +77,7 @@ async function scenario(browser, origin, width) {
       localStorage.setItem('mq4',JSON.stringify(a));
       return {a:a.profileId,b:b.profileId};
     });
-    await page.reload({waitUntil:'domcontentloaded'});
+    await reloadApp(page,{waitUntil:'domcontentloaded'});
     const beforeDraft = await inspect(page);
     assert.equal(beforeDraft.current,'Релиз A');
     assert.equal(beforeDraft.xp,321);
@@ -103,7 +104,7 @@ async function scenario(browser, origin, width) {
     });
     await page.waitForFunction(async expected=> (await caches.keys()).includes(expected),CACHE_NEW,{timeout:90000});
     await page.waitForFunction(async()=> !(await caches.keys()).includes('matkvest-iphone-v106'),null,{timeout:90000});
-    await page.reload({waitUntil:'domcontentloaded'});
+    await reloadApp(page,{waitUntil:'domcontentloaded'});
     const online = await inspect(page);
     assert.equal(online.current,'Релиз A');
     assert.equal(online.xp,321);
@@ -123,7 +124,7 @@ async function scenario(browser, origin, width) {
     assert(online.newPetIcon.includes('assets/source/pets/pet_axolotl.webp'),'New pet missing on upgrade');
     // Repeated reloads at the same origin must not revert original pet artwork.
     for(let count=0;count<3;count++){
-      await page.reload({waitUntil:'domcontentloaded'});
+      await reloadApp(page,{waitUntil:'domcontentloaded'});
       const current=await inspect(page);
       assert.equal(current.petCount,31,'Pet vanished on reload '+count);
       assert(current.oldPetIcon.includes('assets/source/pets/pet_cat.webp'),'Reload returned old art '+count);
@@ -134,7 +135,7 @@ async function scenario(browser, origin, width) {
     }
 
     await context.setOffline(true);
-    await page.reload({waitUntil:'domcontentloaded',timeout:20000});
+    await reloadApp(page,{waitUntil:'domcontentloaded',timeout:20000});
     const offline = await inspect(page);
     assert.equal(offline.current,online.current);
     assert.equal(offline.xp,online.xp);

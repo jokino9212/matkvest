@@ -16,6 +16,10 @@ const url=new URL('index.html',base).href,swUrl=new URL('sw.js',base).href;
 const report={checkedAt:new Date().toISOString(),pages:base,expected,expectedCache,attempts:[],browser:[],pageErrors:[],status:'FAIL'};
 function hash(buffer){return createHash('sha256').update(buffer).digest('hex')}
 async function getBytes(u){const res=await fetch(u,{headers:{'Cache-Control':'no-cache','Pragma':'no-cache'},signal:AbortSignal.timeout(25000),cache:'no-store'});const arr=Buffer.from(await res.arrayBuffer());return {status:res.status,bytes:arr,cacheControl:res.headers.get('cache-control'),type:res.headers.get('content-type')};}
+async function appReady(page){
+ await page.waitForFunction(()=>window.mk306Runtime?mk306Runtime.ready||mk306Runtime.failed:typeof window.openGrade==='function',{timeout:90000});
+ if(!await page.evaluate(()=>window.mk306Runtime?!mk306Runtime.failed&&mk306Runtime.flush():true))throw Error('Storage initialization failed');
+}
 let ready=false;
 try{
   for(let i=0;i<42;i++){
@@ -41,13 +45,14 @@ try{
         await page.setViewport({width:mode.width,height:mode.height,isMobile:mode.mobile,hasTouch:mode.mobile,deviceScaleFactor:1});
         const response=await page.goto(base,{waitUntil:'domcontentloaded',timeout:120000});
         if(!response?.ok())throw Error('Production browser navigation HTTP '+response?.status());
+        await appReady(page);
         try {
           await page.waitForFunction(()=>!!navigator.serviceWorker?.controller,{timeout:12000});
         } catch (_) {
           // Fresh isolated mobile contexts may install the PWA without controlling
           // their first page. Reload once after registration to claim the client.
           console.log('PRODUCTION SW FIRST VISIT NOT YET CONTROLLED',mode.name,'retrying after reload');
-          await page.reload({waitUntil:'domcontentloaded',timeout:120000});
+          await page.reload({waitUntil:'domcontentloaded',timeout:120000});await appReady(page);
           await page.waitForFunction(()=>!!navigator.serviceWorker?.controller,{timeout:30000});
         }
         const state=await page.evaluate(async()=>{
@@ -57,8 +62,9 @@ try{
           const a={id:blockSession.attemptId,sig:q.sig};
           return {title:document.title,cachesNow,original:a};
         });
+        if(!await page.evaluate(()=>mk305FlushWrites()))throw Error('Unconfirmed G7 draft before reload');
         if(!state.cachesNow.includes(expectedCache))throw Error('Real page not using '+expectedCache+' cache '+JSON.stringify(state.cachesNow));
-        await page.reload({waitUntil:'domcontentloaded',timeout:120000});
+        await page.reload({waitUntil:'domcontentloaded',timeout:120000});await appReady(page);
         await page.waitForSelector('.mk872-training-dialog',{timeout:15000});
         const resumed=await page.evaluate(()=>{const b=[...document.querySelectorAll('.mk872-training-dialog button')].find(x=>x.textContent.trim()==='Продолжить');if(!b)throw Error('Resume unavailable on Pages');b.click();return {id:blockSession?.attemptId,sig:q?.sig}});
         if(resumed.id!==state.original.id||resumed.sig!==state.original.sig)throw Error('Production attempted recovery changed G7 state');

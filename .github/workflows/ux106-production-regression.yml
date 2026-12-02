@@ -24,13 +24,19 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import hashlib,re
+          import hashlib,re,json
           h=Path('index.html').read_bytes()
           w=Path('sw.js').read_text()
           version=re.search(r'^const CACHE_NAME = "matkvest-iphone-v(\d+)";',w,re.MULTILINE)
           assert version and int(version.group(1))>=106, 'Unexpected or outdated PWA cache version'
           assert re.search(r'const APP_BUILD_HASH = "([0-9a-f]{64})"',w).group(1)==hashlib.sha256(h).hexdigest()
-          assert h.count(b'id="mk-ux106-profile-badge-sizes"')==1
+          doc=h
+          if b"mk306Runtime.boot(drain)" in h:
+            marker="\n const html="
+            outer=h.decode()
+            assert outer.count(marker)==1
+            doc=json.JSONDecoder().raw_decode(outer.split(marker,1)[1])[0].encode()
+          assert doc.count(b'id="mk-ux106-profile-badge-sizes"')==1
           print('BADGE_RELEASE_BUILD_INTEGRITY_PASS')
           PY
       - run: npm install --no-save --no-package-lock playwright@1.56.1
