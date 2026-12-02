@@ -78,7 +78,8 @@ const groups={
   ],
   "migration": [
     "v306_stage4_schema_fence_browser",
-    "v306_idb_frontend_browser"
+    "v306_idb_frontend_browser",
+    "v306_stage5_persistent_browser"
   ]
 };
 const group=process.argv[2];if(!Object.hasOwn(groups,group))throw Error('Unknown group');

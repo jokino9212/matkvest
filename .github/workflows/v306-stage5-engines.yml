@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/v306-stage5-engines.yml
       - audits/v306_stage5_engines_browser.cjs
+      - audits/v306_stage5_suite.cjs
+      - audits/v306_stage5_persistent_browser.cjs
       - audits/matkvest_browser_harness.cjs
       - audits/stage27_compact_mobile_browser.cjs
       - audits/stage28_offline_pwa_browser.cjs
