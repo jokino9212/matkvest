@@ -1,0 +1,196 @@
+name: v306 P0 safe PWA rollout
+on:
+  push:
+    branches: ['fix/v306-quota-p0-safe-rollout']
+    paths: ['.github/workflows/v306-p0-safe-rollout.yml']
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Materialize exact pressure-only HTML and no-forced-reload worker
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p=Path("index.html")
+          raw=p.read_bytes()
+          old_hash="89b0dc05ec536b9e8d3b19880cb37da6e09d2ceb04f94d121fe8979cd2fbe13a"
+          assert hashlib.sha256(raw).hexdigest()==old_hash
+          s=raw.decode("utf-8")
+          def replace(old,new):
+           global s
+           assert s.count(old)==1,(old[:150],s.count(old))
+           s=s.replace(old,new,1)
+          # Restore the normal compatibility window. Evict only on actual quota pressure.
+          replace("const MK306_COMPAT_HISTORY_CHARS=65536;","const MK306_COMPAT_HISTORY_CHARS=1024*1024;")
+          replace("doc.history.length>2||JSON.stringify(doc.history).length>limit","doc.history.length>16||JSON.stringify(doc.history).length>limit")
+          replace(" mk306ReclaimCompatibilityLocked(MK306_COMPAT_HISTORY_CHARS);\n let remote=mk305ReconcileLegacy();"," let remote=mk305ReconcileLegacy();")
+          replace('''if(navigator.locks?.request&&!mkV877CorruptProfiles){
+           navigator.locks.request(MK305_PROFILE_LOCK,()=>mk306ReclaimCompatibilityLocked(MK306_COMPAT_HISTORY_CHARS))
+           .catch(error=>reportStorageError(error,false));
+          }
+          window.addEventListener('storage',e=>{if(e.key?.startsWith(MK305_LEGACY_QUARANTINE))mk305ShowLegacyRescue()});''',
+          '''window.addEventListener('storage',e=>{if(e.key?.startsWith(MK305_LEGACY_QUARANTINE))mk305ShowLegacyRescue()});''')
+          # Retry once even if another lock has already freed the history; never loop.
+          replace("function mk872PersistDraft(){","function mk872PersistDraft(quotaRetry=false){")
+          replace("      if(navigator.locks?.request&&!mkV877CorruptProfiles){\n       navigator.locks.request(MK305_PROFILE_LOCK,()=>{","      if(quotaRetry!==true&&navigator.locks?.request&&!mkV877CorruptProfiles){\n       navigator.locks.request(MK305_PROFILE_LOCK,()=>{")
+          replace("        if(mk306ReclaimCompatibilityLocked())mk872PersistDraft();","        mk306ReclaimCompatibilityLocked();mk872PersistDraft(true);")
+          p.write_bytes(s.encode("utf-8"))
+          digest=hashlib.sha256(p.read_bytes()).hexdigest()
+          sw=Path("sw.js")
+          v=sw.read_bytes()
+          assert v.count(old_hash.encode())==1
+          sw.write_bytes(v.replace(old_hash.encode(),digest.encode(),1))
+          print("P0_PRESSURE_ONLY_HTML_SHA256",digest)
+          
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("sw.js")
+          s=p.read_text()
+          anchor="    await self.skipWaiting();"
+          assert s.count(anchor)==1
+          s=s.replace(anchor,"    // P0: do not force a controllerchange/reload in an old tab with unsaved profiles.\n    // The verified worker activates naturally after old clients close.")
+          p.write_text(s)
+          PY
+          test "$(sha256sum index.html | cut -d' ' -f1)" = 76fbdb1dedf33392a8d1fce2d17e4dabdfebb17531131c26647662a37baa5c62
+          python3 audits/g7_stage12_sync_pwa.py --check
+          git diff --check
+          npm ci
+          npm install --no-save --no-package-lock playwright@1.56.1
+      - name: Actual old unsaved tab, real rescue download, safe worker activation and offline restart
+        run: |
+          cat > audits/v306_p0_safe_rollout_browser.cjs <<'JS'
+          'use strict';
+          const assert=require('node:assert/strict');
+          const {chromium}=require('playwright');
+          const {createServer}=require('node:http');
+          const {readFile}=require('node:fs/promises');
+          const {resolve,sep,extname}=require('node:path');
+          const {execFileSync}=require('node:child_process');
+          const {createHash}=require('node:crypto');
+          const oldRef='f46e6380eb3468f26e50bf5007c802f315560e70';
+          const oldFile=name=>execFileSync('git',['show',oldRef+':'+name],{maxBuffer:32*1024*1024});
+          const oldHtml=oldFile('index.html'),oldWorker=oldFile('sw.js');
+          const digest=body=>createHash('sha256').update(body).digest('hex');
+          const oldHash=digest(oldHtml),newHash='76fbdb1dedf33392a8d1fce2d17e4dabdfebb17531131c26647662a37baa5c62';
+          const root=resolve(__dirname,'..'),prefix='/matkvest/';
+          let prior=true;
+          const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.css':'text/css'};
+          const server=createServer(async(req,res)=>{
+           try{
+            const path=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
+            if(!path.startsWith(prefix))return res.writeHead(404).end();
+            const relative=path.slice(prefix.length)||'index.html',file=resolve(root,relative);
+            if(!file.startsWith(root+sep))return res.writeHead(403).end();
+            const body=prior&&relative==='index.html'?oldHtml:prior&&relative==='sw.js'?oldWorker:await readFile(file);
+            res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':'no-store'}).end(body);
+           }catch(e){res.writeHead(e.code==='ENOENT'?404:500).end()}
+          });
+          const workerHash=(page,waiting)=>page.evaluate(async waiting=>{
+           const r=await navigator.serviceWorker.getRegistration();
+           const worker=waiting?r?.waiting:navigator.serviceWorker.controller;
+           if(!worker)return null;
+           return new Promise(resolve=>{
+            const c=new MessageChannel(),timer=setTimeout(()=>{c.port1.close();resolve(null)},1500);
+            c.port1.onmessage=e=>{clearTimeout(timer);c.port1.close();resolve(e.data?.hash||null)};
+            worker.postMessage({type:'MK306_QUOTA_BUILD'},[c.port2]);
+           });
+          },waiting);
+          (async()=>{
+           assert.equal(digest(await readFile('index.html')),newHash);
+           await new Promise((ok,fail)=>{server.once('error',fail);server.listen(0,'127.0.0.1',ok)});
+           const url='http://127.0.0.1:'+server.address().port+prefix;
+           const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+           try{
+           for(const width of [390,1280]){
+            const context=await browser.newContext({viewport:{width,height:800},serviceWorkers:'allow',acceptDownloads:true});
+            try{
+             prior=true;let p=await context.newPage();
+             await p.goto(url,{waitUntil:'domcontentloaded'});
+             await p.evaluate(()=>navigator.serviceWorker.ready);
+             await p.reload({waitUntil:'domcontentloaded'});
+             await p.waitForFunction(()=>!!navigator.serviceWorker.controller&&mk854HistoryReady);
+             assert.equal(await workerHash(p,false),oldHash);
+             const fixture=await p.evaluate(async()=>{
+              state.coins=777;state.xp=123;save();await mk305FlushWrites();
+              const d=mk305ReadAuthority(),profile=d.profiles[currentProfile];
+              const f='__p0_rollout_native_filler';localStorage.setItem(f,'');
+              let lo=0,hi=16*1024*1024;
+              while(lo<hi){const mid=Math.ceil((lo+hi)/2);try{localStorage.setItem(f,'x'.repeat(mid));lo=mid}catch(e){if(e.name!=='QuotaExceededError')throw e;hi=mid-1}}
+              let quota=false;try{localStorage.setItem(f,'x'.repeat(lo+1))}catch(e){if(e.name!=='QuotaExceededError')throw e;quota=true}
+              if(!quota)throw Error('not native quota');
+              window.__p0RolloutSentinel=crypto.randomUUID();
+              state.coins+=11;save();
+              const before=mk305ReadAuthority().profiles[currentProfile];
+              if(before.coins!==profile.coins)throw Error('fixture unexpectedly persisted');
+              return {f,name:currentProfile,id:profile.profileId,coins:profile.coins,xp:profile.xp,sentinel:window.__p0RolloutSentinel};
+             });
+             assert.equal(await p.evaluate(()=>mk306QuotaRescueData().volatileState.coins),fixture.coins+11);
+             prior=false;
+             await p.evaluate(async()=>{const r=await navigator.serviceWorker.getRegistration();await r.update()});
+             await p.waitForFunction(async()=>{const r=await navigator.serviceWorker.getRegistration();return r?.waiting?.state==='installed'},undefined,{timeout:60000});
+             assert.equal(await workerHash(p,true),newHash);
+             assert.equal(await workerHash(p,false),oldHash);
+             const oldState=await p.evaluate(()=>({sentinel:window.__p0RolloutSentinel,coins:state.coins,authority:mk305ReadAuthority().profiles[currentProfile].coins}));
+             assert.deepEqual(oldState,{sentinel:fixture.sentinel,coins:fixture.coins+11,authority:fixture.coins});
+             const [download]=await Promise.all([p.waitForEvent('download'),p.locator('#mk306-quota-rescue').getByRole('button',{name:'Скачать аварийную копию',exact:true}).click()]);
+             assert.equal(await download.failure(),null);
+             const payload=JSON.parse(await readFile(await download.path(),'utf8'));
+             assert.equal(payload.volatileState.coins,fixture.coins+11);
+             assert.equal(JSON.parse(payload.snapshots.find(x=>x.key==='mq4_v305_authority').raw).profiles[fixture.name].coins,fixture.coins);
+             console.log('OLD_UNSAVED_TAB_NOT_RELOADED_AND_RESCUE_PASS',width);
+             const saved=await p.evaluate(async f=>{localStorage.removeItem(f);save();const ok=await mk305FlushWrites();return {ok,coins:mk305ReadAuthority().profiles[currentProfile].coins}},fixture.f);
+             assert.deepEqual(saved,{ok:true,coins:fixture.coins+11});
+             await p.close();
+             let responseHash=null,active=null;
+             for(let i=0;i<10;i++){
+              await new Promise(r=>setTimeout(r,600));
+              p=await context.newPage();
+              const response=await p.goto(url,{waitUntil:'domcontentloaded'});
+              responseHash=digest(await response.body());active=await workerHash(p,false);
+              if(responseHash===newHash&&active===newHash)break;
+              await p.close();p=null;
+             }
+             assert(p,'replacement did not activate after closing old clients');
+             assert.equal(responseHash,newHash);assert.equal(active,newHash);
+             await p.waitForFunction(()=>typeof mk306ReclaimCompatibilityLocked==='function'&&mk854HistoryReady);
+             const current=await p.evaluate(f=>{const x=mk305ReadAuthority().profiles[f.name];return {id:x.profileId,coins:x.coins,xp:x.xp}},fixture);
+             assert.deepEqual(current,{id:fixture.id,coins:fixture.coins+11,xp:fixture.xp});
+             await context.setOffline(true);
+             const offline=await p.reload({waitUntil:'domcontentloaded'});
+             assert.equal(digest(await offline.body()),newHash);
+             await p.waitForFunction(()=>typeof mk306ReclaimCompatibilityLocked==='function'&&mk854HistoryReady);
+             assert.equal(await p.evaluate(f=>mk305ReadAuthority().profiles[f.name].coins,fixture),fixture.coins+11);
+             console.log('SAFE_WAITING_ACTIVATION_AND_OFFLINE_RESTART_PASS',width,newHash);
+            }finally{await context.close()}
+           }
+           }finally{await browser.close();await new Promise(ok=>server.close(ok))}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          
+          JS
+          node audits/v306_p0_safe_rollout_browser.cjs
+      - name: Upload exact verified runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: v306-p0-safe-rollout-tested
+          path: |
+            index.html
+            sw.js
+          if-no-files-found: error
+      - name: Commit only tested runtime to safe rollout branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html sw.js
+          git commit -m "fix(v306): verified pressure-only recovery and no forced reload of old unsaved clients"
+          git push origin HEAD:refs/heads/fix/v306-quota-p0-safe-rollout
