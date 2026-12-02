@@ -46,40 +46,21 @@ async function main(browser,url){
   assert.equal(authority.profiles['Проба A'].xp,271);assert.equal(authority.profiles['Проба A'].coins,413);
   assert.equal(authority.profiles['Проба B'].xp,892);assert.equal(authority.profiles['Проба B'].coins,124);
   console.log('PASS_STAGE26_REAL_V304_MIGRATION',width);
-  const corrupted='[INVALID_PROFILE_JSON:DO_NOT_REPLACE]';
-  await page.evaluate(value=>localStorage.setItem('mq4_profiles',value),corrupted);
-  await page.reload({waitUntil:'domcontentloaded'});
-  await page.evaluate(()=>save());
-  const outcome=await page.evaluate(()=>({
-   stored:localStorage.getItem('mq4_profiles'),
-   current:currentProfile,
-   xp:state.xp,coins:state.coins,
-   originalLegacy:JSON.parse(localStorage.getItem('mq4')||'{}')?.xp,
-   guard:typeof mkV877CorruptProfiles!=='undefined'?mkV877CorruptProfiles:null,
-   keys:Object.keys(localStorage).filter(x=>/backup|recovery|corrupt/.test(x)).slice(0,10)
-  }));
-  console.log('STAGE26_CASE',JSON.stringify({width,valid,corruptProfile:{...outcome,stored:String(outcome.stored).slice(0,150)},errors:errors.slice(0,3)}));
-  if(outcome.stored!==corrupted) {failures++;console.error('FAIL_STAGE26',JSON.stringify({width,reason:'CORRUPT_PROFILE_OVERWRITTEN',stored:String(outcome.stored).slice(0,160)}))}
-  if(outcome.originalLegacy!==271){failures++;console.error('FAIL_STAGE26',JSON.stringify({width,reason:'LAST_GOOD_LEGACY_OVERWRITTEN',originalLegacy:outcome.originalLegacy}))}
-  if(!outcome.guard){failures++;console.error('FAIL_STAGE26',JSON.stringify({width,reason:'SAFE_MODE_NOT_ENABLED'}))}
-  for(const invalidShape of ['[]','{"Проба A":42}']){
-    await page.evaluate(raw=>localStorage.setItem('mq4_profiles',raw),invalidShape);
-    await page.reload({waitUntil:'domcontentloaded'});
-    const afterShape=await page.evaluate(()=>{save();return {raw:localStorage.getItem('mq4_profiles'),xp:state.xp,coins:state.coins,guard:mkV877CorruptProfiles}});
-    if(afterShape.raw!==invalidShape||afterShape.xp!==271||afterShape.coins!==413||!afterShape.guard){
-      failures++;
-      console.error('FAIL_STAGE26',JSON.stringify({width,reason:'PARSEABLE_INVALID_SCHEMA',invalidShape,afterShape}));
-    }else console.log('PASS_STAGE26_INVALID_SCHEMA',JSON.stringify({width,invalidShape,protected:true}));
+  // Malformed live mutations must be rejected, never installed as authority.
+  const cases=[['mq4_profiles','[INVALID_PROFILE_JSON:DO_NOT_REPLACE]'],['mq4_profiles','[]'],['mq4_profiles','{"Проба A":42}'],['mq4_v305_authority','[INVALID_AUTHORITY_JSON'],['mq4_v305_authority','[]'],['mq4_v305_authority','{"schema":1,"profiles":[],"history":[],"consumed":[]}']];
+  for(const [key,raw] of cases){
+   const before=await page.evaluate(async()=>({live:await mk306Runtime.readVerifiedLive(),original:mk306Runtime.original()}));
+   await page.evaluate(async({key,raw})=>{localStorage.setItem(key,raw);return mk306Runtime.flush()},{key,raw});
+   assert.equal(await page.evaluate(()=>mk306Runtime.failed),true);
+   assert.equal(await page.locator('#mk306-idb-failure').count(),1);
+   const after=await page.evaluate(async()=>({live:await mk306Runtime.readVerifiedLive(),original:mk306Runtime.original()}));
+   assert.deepEqual(after,before,'Invalid mutation changed verified authority');
+   await page.reload({waitUntil:'domcontentloaded'});await ready(page);
+   assert.equal(await page.evaluate(()=>state.profileId),seed.a);
+   assert.equal(await page.evaluate(()=>state.coins),413);
+   console.log('PASS_STAGE26_INVALID_LIVE_REJECTED',width,key,raw);
   }
-
-  // Damage authority itself, preserving the valid compatibility projection.
-  for(const raw of ['[INVALID_AUTHORITY_JSON','[]','{"schema":1,"profiles":[],"history":[],"consumed":[]}']){
-    await page.evaluate(({clean,raw})=>{localStorage.setItem('mq4_profiles',clean.legacy);localStorage.setItem('mq4',clean.last);localStorage.setItem('mq4_v305_authority',raw)}, {clean,raw});
-    await page.reload({waitUntil:'domcontentloaded'});
-    const out=await page.evaluate(async()=>{save();await mk305FlushWrites();return {guard:mkV877CorruptProfiles,authority:localStorage.getItem('mq4_v305_authority'),legacy:localStorage.getItem('mq4_profiles'),last:localStorage.getItem('mq4')}});
-    assert.deepEqual(out,{guard:true,authority:raw,legacy:clean.legacy,last:clean.last},'damaged authority or valid projection overwritten');
-    console.log('PASS_STAGE26_CORRUPT_AUTHORITY',width,raw);
-  }
+  assert.deepEqual(errors,[]);
   await context.close();
  }
  }finally{}

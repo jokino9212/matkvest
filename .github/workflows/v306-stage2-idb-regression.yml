@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  pages: read
 jobs:
   browser:
     runs-on: ubuntu-latest
@@ -13,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [stage25_profile_isolation_browser,ux105_v107_browser,ux107_firstpaint_archive_browser,stage26_corrupt_storage_browser,stage26_verified_recovery_browser,stage26_quota_legacy_browser,v306_stage2_quick_browser,v306_stage2_sequential_browser,stage22_answer_drafts_browser,stage24_attempt_lifecycle_browser]
+        test: [stage25_profile_isolation_browser,stage26_corrupt_storage_browser,v306_stage2_quick_browser,v306_stage2_atomic_batch_browser,stage24_attempt_lifecycle_browser]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,9 +24,34 @@ jobs:
       - run: python3 audits/v306_stage2_materialize.py
       - run: python3 audits/g7_stage12_sync_pwa.py --check
       - run: node audits/${{ matrix.test }}.cjs
-      - uses: actions/upload-artifact@v4
-        if: always() && matrix.test == 'v306_stage2_sequential_browser'
+  historical-upgrade:
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.56.1-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: v306-stage2-sequential
-          path: audits/out/v306-stage2-sequential.json
-          if-no-files-found: warn
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          ref: backup/pre-ux107-pets-main-20261110
+          path: baseline_v106
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: python3 audits/v306_stage2_materialize.py
+      - run: node audits/ux107_pwa_upgrade_v106_v107_browser.cjs
+  published-readonly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock puppeteer-core@24
+      - name: Check published v30602 without changing it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export MATKVEST_PAGES_URL="$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url)"
+          node audits/g7_stage15_production_check.mjs

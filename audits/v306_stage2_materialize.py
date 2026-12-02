@@ -44,6 +44,26 @@ s=once(s,"freshQuiz=function(id){return upgrade(PRE_FRESH(id),rawCourseId(id),ac
  }
  throw Error('G8 master replacement exhausted '+raw);
 };""")
+# Serialize History API back navigation after durable profile/learning writes.
+s=once(s,"let mk854HistoryReady=false;","let mk854HistoryReady=false;\nlet mk854BackPending=false;")
+s=once(s,"function mk854BackOrHome(){",'''function mk854BackOnce(){
+ if(mk854BackPending)return true;
+ const route=mk854Route(),depth=mk854Depth();
+ if(depth<=0)return false;
+ mk854BackPending=true;
+ Promise.resolve().then(async()=>{
+  if(!await mk305FlushWrites()||depth!==mk854Depth()||!mk854SameRoute(route,mk854Route())){
+   mk854BackPending=false;return;
+  }
+  history.back();
+  setTimeout(()=>{mk854BackPending=false},2000);
+ }).catch(error=>{mk854BackPending=false;console.error("MatKvest: navigation",error)});
+ return true;
+}
+function mk854BackOrHome(){''')
+s=once(s,' if(mk854Depth()>0){\n  try{history.back();return}catch(e){}\n }\n mk854HistoryWrite({screen:"home"},"replace");',' if(mk854BackOnce())return;\n mk854HistoryWrite({screen:"home"},"replace");')
+s=once(s,' if(["topic","store","leaderboard","profiles","profileEdit"].includes(r.screen)&&mk854Depth()>0){\n  try{history.back();return}catch(e){}\n }',' if(["topic","store","leaderboard","profiles","profileEdit"].includes(r.screen)&&mk854BackOnce())return;')
+s=once(s,'window.addEventListener("popstate",event=>{\n const st=event.state;','window.addEventListener("popstate",event=>{\n mk854BackPending=false;\n const st=event.state;')
 s,count=re.subn(r'\?v=30602(?=["\'])','?v=30603',s)
 if count<19: raise RuntimeError("Missing versioned scripts")
 token=json.dumps(s,ensure_ascii=False).replace("<",r"\u003c").replace("\u2028",r"\u2028").replace("\u2029",r"\u2029")

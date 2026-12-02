@@ -34,13 +34,23 @@ withMatkvestBrowser(async(browser,url)=>{
    await p.locator('#quickStage .quick-answer').first().waitFor();
    const next=await p.evaluate(()=>quickQuestion);
    await option(next.correct).click();await p.locator('#quickNextBtn').waitFor();
-   const correct=await p.evaluate(async()=>{await mk305FlushWrites();return {xp:state.xp,coins:state.coins,answered:quickSession.answered}});
+   const correct=await p.evaluate(async()=>{await mk305FlushWrites();return {xp:state.xp,coins:state.coins,answered:quickSession.answered,achievementIds:ACHIEVEMENTS.filter(a=>state.achievementUnlocks?.[a.id]?.rewardGranted).map(a=>a.id),recordId:quickSession.recordId,sessions:quickStatsFor(quickTrainerId).sessionsCompleted}});
    assert.equal(correct.xp,corrected.xp+3);assert.equal(correct.coins,corrected.coins+1);assert.equal(correct.answered,2);
    await p.locator('.quick-end-btn').click();
    await p.evaluate(()=>mk305FlushWrites());
    await reloadApp(p);
-   const after=await p.evaluate(()=>({xp:state.xp,coins:state.coins,draft:mk872ReadDraft(),original:JSON.stringify(mk306Runtime.original())}));
-   assert.equal(after.xp,correct.xp);assert.equal(after.coins,correct.coins);assert(!after.draft);assert.equal(after.original,original);
+   const after=await p.evaluate(({achievementIds,recordId,trainer})=>{
+    const newlyGranted=ACHIEVEMENTS.filter(a=>!achievementIds.includes(a.id)&&state.achievementUnlocks?.[a.id]?.rewardGranted).map(a=>({id:a.id,xp:Number(a.reward?.xp||0),coins:Number(a.reward?.coins||0)}));
+    const record=state.attemptHistory.find(x=>x.id===recordId);
+    return {xp:state.xp,coins:state.coins,draft:mk872ReadDraft(),original:JSON.stringify(mk306Runtime.original()),newlyGranted,record,sessions:quickStatsFor(trainer).sessionsCompleted};
+   },{achievementIds:correct.achievementIds,recordId:correct.recordId,trainer});
+   assert.equal(after.xp,correct.xp+after.newlyGranted.reduce((n,a)=>n+a.xp,0));
+   assert.equal(after.coins,correct.coins+after.newlyGranted.reduce((n,a)=>n+a.coins,0));
+   assert.equal(after.record?.status,'finished');assert.equal(after.record.items.length,2);assert.equal(after.record.correct,1);assert.equal(after.sessions,correct.sessions+1);
+   assert(!after.draft);assert.equal(after.original,original);
+   await p.evaluate(async()=>{quickFinishTraining();return mk305FlushWrites()});
+   assert.deepEqual(await p.evaluate(()=>({xp:state.xp,coins:state.coins})),{xp:after.xp,coins:after.coins});
+   console.log('QUICK_FINISH_LEDGER',JSON.stringify({trainer,recordId:correct.recordId,newlyGranted:after.newlyGranted,sessions:after.sessions}));
    console.log('PASS_STAGE2_QUICK',trainer);
   }catch(e){failures.push({trainer,error:String(e)});console.error('FAIL_STAGE2_QUICK',trainer,e.stack)}finally{await ctx.close()}
  }
