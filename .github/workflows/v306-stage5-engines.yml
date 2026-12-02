@@ -13,11 +13,15 @@ on:
       - .github/workflows/stage26-storage-regression.yml
       - index.html
       - sw.js
+  pull_request:
+    branches: [fix/v306-stage4-recovery]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   checks:
+    if: github.repository == 'jokino9212/matkvest' && (github.ref == 'refs/heads/fix/v306-stage5-full-regression' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/v306-stage5-full-regression' && github.base_ref == 'fix/v306-stage4-recovery'))
     runs-on: ubuntu-latest
     container: mcr.microsoft.com/playwright:v1.56.1-noble
     timeout-minutes: 20
@@ -28,6 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@v4

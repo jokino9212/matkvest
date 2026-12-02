@@ -2,12 +2,15 @@ name: v306 stage 5 final frontend regression
 on:
   push:
     branches: [fix/v306-stage5-full-regression]
+  pull_request:
+    branches: [fix/v306-stage4-recovery]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   regression:
-    if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-stage5-full-regression'
+    if: github.repository == 'jokino9212/matkvest' && (github.ref == 'refs/heads/fix/v306-stage5-full-regression' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/v306-stage5-full-regression' && github.base_ref == 'fix/v306-stage4-recovery'))
     runs-on: ubuntu-latest
     container: mcr.microsoft.com/playwright:v1.56.1-noble
     timeout-minutes: 30
@@ -18,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -27,6 +31,9 @@ jobs:
           echo 'f9ad59ee9e558d83e69282304005405f44443b79c6b9d0255d96931d0b02c4f8  sw.js' | sha256sum -c
           python3 audits/g7_stage12_sync_pwa.py --check
       - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - name: Validate backup format before native browser scenarios
+        if: matrix.group == 'backups'
+        run: node audits/v306_stage5_backup_validation.cjs
       - run: node audits/v306_stage5_suite.cjs "${{ matrix.group }}"
       - uses: actions/upload-artifact@v4
         if: always()
