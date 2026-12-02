@@ -1,11 +1,19 @@
 'use strict';
 const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require('playwright');
+const {createHash}=require('node:crypto'),{execFileSync}=require('node:child_process');
 (async()=>{
  const root=process.cwd(), types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.webp':'image/webp','.css':'text/css'};
+ const legacy=Object.fromEntries(['index.html','sw.js'].map(file=>[file,execFileSync('git',['show','HEAD:'+file],{maxBuffer:24*1024*1024})]));
+ const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+ const expectedHash=sha(fs.readFileSync(path.join(root,'index.html'))),oldHash=sha(legacy['index.html']);
+ assert.notEqual(expectedHash,oldHash,'CI must test materialized frontend against old worker');
+ let serveLegacy=true;
  const server=http.createServer((req,res)=>{
   const p=new URL(req.url,'http://localhost').pathname;
   if(p==='/seed'){res.setHeader('Content-Type','text/html');return res.end('<!doctype html><title>seed</title>')}
+  const filename=p==='/'?'index.html':p.slice(1);
+  if(serveLegacy&&legacy[filename]){res.setHeader('Content-Type',types[path.extname(filename)]);return res.end(legacy[filename])}
   const f=path.resolve(root,'.'+(p==='/'?'/index.html':p));if(!f.startsWith(root+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()){res.statusCode=404;return res.end()}
   res.setHeader('Content-Type',types[path.extname(f)]||'application/octet-stream');fs.createReadStream(f).pipe(res);
  });
@@ -14,7 +22,17 @@ const {chromium}=require('playwright');
  try{
   const origin='http://127.0.0.1:'+server.address().port,ctx=await browser.newContext(),page=await ctx.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(String(e)));
+  const warnings=[];page.on('console',m=>{if(/InvalidStateError/.test(m.text()))warnings.push(m.text())});
   await page.goto(origin+'/seed');
+  async function controllerHash(){return page.evaluate(async()=>{const c=navigator.serviceWorker.controller;if(!c)return null;return new Promise((ok,bad)=>{const channel=new MessageChannel(),timer=setTimeout(()=>bad(Error('Worker hash response timeout')),5000);channel.port1.onmessage=e=>{clearTimeout(timer);ok(e.data.hash)};c.postMessage({type:'MK306_QUOTA_BUILD'},[channel.port2])})})}
+  await page.evaluate(async()=>{await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});await navigator.serviceWorker.ready});
+  await page.waitForFunction(()=>navigator.serviceWorker.controller?.state==='activated',{},{timeout:90000});
+  assert.equal(await controllerHash(),oldHash);
+  serveLegacy=false;
+  await page.evaluate(()=>navigator.serviceWorker.getRegistration().then(r=>r.update()));
+  await page.waitForFunction(async hash=>{const c=navigator.serviceWorker.controller;if(c?.state!=='activated')return false;return new Promise(ok=>{const ch=new MessageChannel(),timer=setTimeout(()=>ok(false),3000);ch.port1.onmessage=e=>{clearTimeout(timer);ok(e.data.hash===hash)};c.postMessage({type:'MK306_QUOTA_BUILD'},[ch.port2])})},expectedHash,{timeout:90000});
+  assert.equal(await controllerHash(),expectedHash);
+  console.log('PASS real old-to-new Service Worker activation, verified controller build hash');
   const native=await page.evaluate(()=>{
    const a={profileId:'synthetic-a',mk305StorageGeneration:'gen-a',coins:150000,xp:100000,solved:7,courseProgress:{},questionHistory:{},inventory:{stickers:['st_pi']},fixture:'x'.repeat(1500000)};
    const b={profileId:'synthetic-b',mk305StorageGeneration:'gen-b',coins:777,xp:20,solved:3};
@@ -51,13 +69,18 @@ const {chromium}=require('playwright');
   await page.evaluate(()=>{state.solved+=1;save()});await ready();
   const saved=await page.evaluate(async()=>{const p=JSON.parse((await mk306Runtime.readVerifiedLive()).rows.find(x=>x.key==='mq4_v305_authority').raw).profiles.A;return {coins:p.coins,solved:p.solved,achievementCoins:ACHIEVEMENTS.filter(a=>p.achievementUnlocks?.[a.id]?.rewardGranted).reduce((n,a)=>n+Number(a.reward?.coins||0),0)}});
   assert.equal(saved.solved,8);assert.equal(saved.coins,after.coins+saved.achievementCoins-after.achievementCoins);
+  assert.equal(await controllerHash(),expectedHash);
+  await ctx.setOffline(true);
   await page.reload({waitUntil:'domcontentloaded'});await ready();
+  assert.equal(await controllerHash(),expectedHash);
+  await ctx.setOffline(false);
   const restarted=await page.evaluate(async id=>{
    const p=JSON.parse((await mk306Runtime.readVerifiedLive()).rows.find(x=>x.key==='mq4_v305_authority').raw).profiles;
    return {coins:p.A.coins,owned:p.A.inventory.stickers.includes(id),b:p.B.coins,solved:p.A.solved,original:JSON.stringify(mk306Runtime.original().map(x=>[x.key,x.raw]).sort())};
   },item.id);
   assert.deepEqual(restarted,{coins:saved.coins,owned:true,b:777,solved:8,original:native});
-  assert.deepEqual(errors,[]);
+  assert.deepEqual(errors,[]);assert.deepEqual(warnings,[]);
+  console.log('PASS offline restart under verified Service Worker, no InvalidStateError warning');
   console.log('PASS full generated index, exhausted native quota, boot replay, shop debit, inventory, progress, two profiles, restart, original bytes, absent warning');
   await ctx.close();
  }finally{await browser.close();await new Promise(ok=>server.close(ok))}
