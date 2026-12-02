@@ -94,13 +94,13 @@ jobs:
           }
           window.addEventListener('storage',e=>{if(e.key?.startsWith(MK305_LEGACY_QUARANTINE))mk305ShowLegacyRescue()});''')
           # The exact current active draft is retried only after the locked reclaim succeeds.
-          replace('''    try{localStorage.setItem(mk872DraftKey(profileId),draftRaw)}
-              catch(error){''',
+          replace('''   try{localStorage.setItem(mk872DraftKey(profileId),draftRaw)}
+             catch(error){''',
           '''    const storageKey=mk872DraftKey(profileId),previousDraftRaw=localStorage.getItem(storageKey);
               try{localStorage.setItem(storageKey,draftRaw)}
               catch(error){''')
-          replace('''      mk306FailedDrafts.set(rescueKey,{profileId,attemptId:d.attemptId,raw:draftRaw});
-                try{reportStorageError(error,true)}catch(_){}''',
+          replace('''     mk306FailedDrafts.set(rescueKey,{profileId,attemptId:d.attemptId,raw:draftRaw});
+               try{reportStorageError(error,true)}catch(_){}''',
           '''      mk306FailedDrafts.set(rescueKey,{profileId,attemptId:d.attemptId,raw:draftRaw});
                 try{reportStorageError(error,true)}catch(_){}
                 if(navigator.locks?.request&&!mkV877CorruptProfiles){
@@ -167,7 +167,7 @@ jobs:
              const doc=mk305ReadAuthority();
              return {ok,profile:doc.profiles[f.name],history:doc.history.length,others:JSON.stringify(doc.consumed),unrelated:localStorage.getItem('test-unrelated'),mirror:localStorage.getItem('mq4_profiles')===mk305LegacyProjection(doc),pending:mk305PendingEvents().length};
             },fixture);
-            assert.equal(result.ok,true);assert.equal(result.profile.coins,800);assert.equal(result.profile.xp,123);
+            assert.equal(result.ok,true);assert.equal(result.profile.coins,JSON.parse(fixture.current)[fixture.name].coins+23);assert.equal(result.profile.xp,JSON.parse(fixture.current)[fixture.name].xp);
             assert.equal(result.profile.profileId,fixture.id);assert.equal(result.unrelated,'keep');assert.equal(result.mirror,true);assert.equal(result.pending,0);assert.equal(result.others,fixture.consumed);
             const original=JSON.parse(fixture.current)[fixture.name];for(const k of ['inventory','equipped','courseProgress','questionHistory','attemptHistory','shopStats','acquisitionMetadata'])assert.deepEqual(result.profile[k],original[k],k);
             console.log('NATIVE_QUOTA_PENDING_RETRY_PASS');
@@ -177,7 +177,7 @@ jobs:
             p=ctx.pages()[0]||await ctx.newPage();await p.goto('http://127.0.0.1:8765/');
             await p.waitForFunction(()=>typeof mk305ReadAuthority==='function'&&typeof mk854HistoryReady!=='undefined'&&mk854HistoryReady);
             const restart=await p.evaluate(async f=>{await mk305FlushWrites();const d=mk305ReadAuthority();return {coins:d.profiles[f.name].coins,xp:d.profiles[f.name].xp,id:d.profiles[f.name].profileId,unrelated:localStorage.getItem('test-unrelated'),pending:mk305PendingEvents().length}},fixture);
-            assert.deepEqual(restart,{coins:800,xp:123,id:fixture.id,unrelated:'keep',pending:0});
+            assert.deepEqual(restart,{coins:result.profile.coins,xp:result.profile.xp,id:fixture.id,unrelated:'keep',pending:0});
             console.log('PERSISTENT_BROWSER_RESTART_PASS');
             const divergent=await p.evaluate(async()=>{
              await mk305FlushWrites();
