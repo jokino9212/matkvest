@@ -4,8 +4,14 @@ const {chromium}=require('playwright');
 const {createHash}=require('node:crypto'),{execFileSync}=require('node:child_process');
 (async()=>{
  const root=process.cwd(), types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.webp':'image/webp','.css':'text/css'};
- const legacy=Object.fromEntries(['index.html','sw.js'].map(file=>[file,execFileSync('git',['show',(process.env.MATKVEST_LEGACY_REF||'0f26a4911b1632a9f15ef2e84aacf2078dcb2948')+':'+file],{maxBuffer:24*1024*1024})]));
+ const legacyRef=process.env.MATKVEST_LEGACY_REF||'0f26a4911b1632a9f15ef2e84aacf2078dcb2948';
+ const oldFile=file=>execFileSync('git',['show',legacyRef+':'+file],{maxBuffer:24*1024*1024});
+ const legacy=Object.fromEntries(['index.html','sw.js'].map(file=>[file,oldFile(file)]));
  const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+ const manifest=JSON.parse(legacy['sw.js'].toString('utf8').match(/const SCRIPT_HASHES = (\{[^\n]+\});/)[1]);
+ for(const [file,expected] of Object.entries(manifest)){
+  if(sha(fs.readFileSync(path.join(root,file)))!==expected){legacy[file]=oldFile(file);assert.equal(sha(legacy[file]),expected,'Old asset fingerprint '+file);console.log('PINNED_LEGACY_SCRIPT',file)}
+ }
  const expectedHash=sha(fs.readFileSync(path.join(root,'index.html'))),oldHash=sha(legacy['index.html']);
  assert.notEqual(expectedHash,oldHash,'CI must test materialized frontend against old worker');
  const live=process.env.MATKVEST_PAGES_URL;
@@ -28,7 +34,7 @@ const {createHash}=require('node:crypto'),{execFileSync}=require('node:child_pro
   await page.goto(origin+'/seed');
   async function controllerHash(){return page.evaluate(async()=>{const c=navigator.serviceWorker.controller;if(!c)return null;return new Promise((ok,bad)=>{const channel=new MessageChannel(),timer=setTimeout(()=>bad(Error('Worker hash response timeout')),5000);channel.port1.onmessage=e=>{clearTimeout(timer);ok(e.data.hash)};c.postMessage({type:'MK306_QUOTA_BUILD'},[channel.port2])})})}
   if(!live){
-  await page.evaluate(async()=>{await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});await navigator.serviceWorker.ready});
+  await page.evaluate(async()=>{await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});await Promise.race([navigator.serviceWorker.ready,new Promise((_,bad)=>setTimeout(()=>bad(Error('Initial worker installation timeout')),90000))])});
   await page.waitForFunction(()=>navigator.serviceWorker.controller?.state==='activated',{},{timeout:90000});
   assert.equal(await controllerHash(),oldHash);
   serveLegacy=false;

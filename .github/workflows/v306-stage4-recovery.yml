@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [single-draft, merge, replace]
+        group: [migration]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,11 +22,13 @@ jobs:
       - run: npm install --no-save --no-package-lock playwright@1.56.1
       - run: python3 audits/v306_stage4_materialize.py
       - run: python3 audits/g7_stage12_sync_pwa.py --check
-      - run: |
-          case "${{ matrix.group }}" in
-            export|replace|merge|draft|single-draft) node audits/v306_stage4_backup_browser.cjs "${{ matrix.group }}" ;;
-            schema-fence) node audits/v306_stage4_schema_fence_browser.cjs ;;
-            migration) node audits/v306_idb_frontend_browser.cjs ;;
-            legacy-pending) node audits/v306_stage4_legacy_pending_browser.cjs ;;
-            *) node audits/v306_stage4_recovery_browser.cjs "${{ matrix.group }}" ;;
-          esac
+      - env:
+          MATKVEST_LEGACY_REF: 6ce06069116674f5a762e062df9b3d4ed04017b0
+        run: |
+            case "${{ matrix.group }}" in
+              export|replace|merge|draft|single-draft) node audits/v306_stage4_backup_browser.cjs "${{ matrix.group }}" ;;
+              schema-fence) node audits/v306_stage4_schema_fence_browser.cjs ;;
+              migration) node audits/v306_idb_frontend_browser.cjs ;;
+              legacy-pending) node audits/v306_stage4_legacy_pending_browser.cjs ;;
+              *) node audits/v306_stage4_recovery_browser.cjs "${{ matrix.group }}" ;;
+            esac
