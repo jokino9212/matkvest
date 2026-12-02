@@ -2,21 +2,12 @@ name: v306 stage 5 final frontend regression
 on:
   push:
     branches: [fix/v306-stage5-full-regression]
-    paths:
-      - .github/workflows/v306-stage5-regression.yml
-      - audits/v306_stage5_suite.cjs
-      - audits/v306_stage5_persistent_browser.cjs
-      - audits/matkvest_browser_harness.cjs
-      - audits/stage27_compact_mobile_browser.cjs
-      - audits/stage28_offline_pwa_browser.cjs
-      - audits/v306_stage4_recovery_browser.cjs
-      - index.html
-      - sw.js
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   regression:
+    if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-stage5-full-regression'
     runs-on: ubuntu-latest
     container: mcr.microsoft.com/playwright:v1.56.1-noble
     timeout-minutes: 30
@@ -33,6 +24,7 @@ jobs:
       - name: Verify the exact pinned frontend
         run: |
           echo '20dee547e85788b809b0cb377ded1e189ca09d60e1a5e989116c75b48975f9bd  index.html' | sha256sum -c
+          echo 'f9ad59ee9e558d83e69282304005405f44443b79c6b9d0255d96931d0b02c4f8  sw.js' | sha256sum -c
           python3 audits/g7_stage12_sync_pwa.py --check
       - run: npm install --no-save --no-package-lock playwright@1.56.1
       - run: node audits/v306_stage5_suite.cjs "${{ matrix.group }}"
