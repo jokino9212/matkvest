@@ -93,6 +93,7 @@ jobs:
             const relative=path.slice(prefix.length)||'index.html',file=resolve(root,relative);
             if(!file.startsWith(root+sep))return res.writeHead(403).end();
             const body=prior&&relative==='index.html'?oldHtml:prior&&relative==='sw.js'?oldWorker:await readFile(file);
+           if(relative==='sw.js'||relative==='index.html')console.log('P0_HTTP',prior,relative,digest(body));
             res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':'no-store'}).end(body);
            }catch(e){res.writeHead(e.code==='ENOENT'?404:500).end()}
           });
@@ -142,9 +143,10 @@ jobs:
              // Chromium does not dispatch the application message to a waiting worker.
              // Independently verify its exact precached HTML before activation.
              const staged=await p.evaluate(async hash=>{
-              const matches=[];for(const name of await caches.keys()){const cache=await caches.open(name);for(const request of await cache.keys()){if(!new URL(request.url).pathname.endsWith('/index.html')&&!new URL(request.url).pathname.endsWith('/matkvest/'))continue;const response=await cache.match(request);const bytes=await response.arrayBuffer();const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');if(digest===hash)matches.push(name);}}return matches;
+              const matches=[];for(const name of await caches.keys()){const cache=await caches.open(name);for(const request of await cache.keys()){if(!new URL(request.url).pathname.endsWith('/index.html')&&!new URL(request.url).pathname.endsWith('/matkvest/'))continue;const response=await cache.match(request);const bytes=await response.arrayBuffer();const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');matches.push({name,url:request.url,digest});}}return {matches,scope:(await navigator.serviceWorker.getRegistration())?.scope,waiting:(await navigator.serviceWorker.getRegistration())?.waiting?.scriptURL};
              },newHash);
-             assert(staged.length>0,'waiting worker did not stage exact new HTML');
+             console.log('P0_WAITING_CACHE_DIAGNOSTIC',JSON.stringify(staged));
+             assert(staged.matches.some(x=>x.digest===newHash),'waiting worker did not stage exact new HTML');
              assert.equal(await workerHash(p,false),oldHash);
              const oldState=await p.evaluate(()=>({sentinel:window.__p0RolloutSentinel,coins:state.coins,authority:mk305ReadAuthority().profiles[currentProfile].coins}));
              assert.deepEqual(oldState,{sentinel:fixture.sentinel,coins:fixture.coins+11,authority:fixture.coins});
