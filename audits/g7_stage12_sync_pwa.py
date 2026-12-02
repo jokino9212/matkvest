@@ -30,7 +30,7 @@ if 'const SCRIPT_HASHES = ' in source:
     script_html = html
     if b"const html=" in html and b"mk306Runtime.boot(drain)" in html:
         outer = html.decode("utf-8")
-        marker = "const html="
+        marker = "\n const html="
         if outer.count(marker) != 1:
             raise SystemExit("ERROR: ambiguous IndexedDB bootstrap document")
         inner, end = json.JSONDecoder().raw_decode(outer.split(marker, 1)[1])
