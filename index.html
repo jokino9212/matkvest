@@ -9949,10 +9949,10 @@ function mk306IsQuotaError(error){
  return error?.name==="QuotaExceededError"||error?.name==="NS_ERROR_DOM_QUOTA_REACHED";
 }
 // Only compatibility checkpoints are disposable. Current profiles and receipts are not.
-const MK306_COMPAT_HISTORY_CHARS=65536;
+const MK306_COMPAT_HISTORY_CHARS=1024*1024;
 function mk306LimitCompatibility(doc,limit=MK306_COMPAT_HISTORY_CHARS){
  const count=doc.history.length;
- while(doc.history.length&&(doc.history.length>2||JSON.stringify(doc.history).length>limit))doc.history.shift();
+ while(doc.history.length&&(doc.history.length>16||JSON.stringify(doc.history).length>limit))doc.history.shift();
  return doc.history.length!==count;
 }
 // Call only while holding MK305_PROFILE_LOCK. Do not alter a divergent legacy
@@ -10215,7 +10215,6 @@ function mk305PendingEvents(){
 }
 function mk305DrainWrites(){
  if(mkV877CorruptProfiles)throw Error("Profile recovery required");
- mk306ReclaimCompatibilityLocked(MK306_COMPAT_HISTORY_CHARS);
  let remote=mk305ReconcileLegacy();
  for(const {key,event} of mk305PendingEvents()){
   const merged=mk305MergeProfiles(event.base,event.local,remote,event.id);
@@ -28450,7 +28449,7 @@ function mk872LegacyExerciseView(d){
  }
  return view;
 }
-function mk872PersistDraft(){
+function mk872PersistDraft(quotaRetry=false){
  if(mk872Saving||mk872Restoring)return false;
  const type=mk872BlockActive()?'block':mk872QuickActive()?'quick':null;
  if(!type)return false;
@@ -28482,13 +28481,13 @@ function mk872PersistDraft(){
     if(mk306IsQuotaError(error)){
       mk306FailedDrafts.set(rescueKey,{profileId,attemptId:d.attemptId,raw:draftRaw});
       try{reportStorageError(error,true)}catch(_){}
-      if(navigator.locks?.request&&!mkV877CorruptProfiles){
+      if(quotaRetry!==true&&navigator.locks?.request&&!mkV877CorruptProfiles){
        navigator.locks.request(MK305_PROFILE_LOCK,()=>{
         if(mk306FailedDrafts.get(rescueKey)?.raw!==draftRaw||
            mk872ProfileId()!==profileId||localStorage.getItem(storageKey)!==previousDraftRaw||
            (type==='block'?(!mk872BlockActive()||blockSession.attemptId!==d.attemptId):
                            (!mk872QuickActive()||quickSession.recordId!==d.attemptId)))return;
-        if(mk306ReclaimCompatibilityLocked())mk872PersistDraft();
+        mk306ReclaimCompatibilityLocked();mk872PersistDraft(true);
        }).catch(e=>{try{reportStorageError(e,false)}catch(_){}});
       }
     }
@@ -42881,10 +42880,6 @@ replaceWithPendingImport=function(){
 const MK305_BUY_LOCKED=buyShopItem;
 buyShopItem=function(type,id){return mk305WithProfileTransaction(()=>MK305_BUY_LOCKED(type,id))};
 mk305ShowLegacyRescue();
-if(navigator.locks?.request&&!mkV877CorruptProfiles){
- navigator.locks.request(MK305_PROFILE_LOCK,()=>mk306ReclaimCompatibilityLocked(MK306_COMPAT_HISTORY_CHARS))
- .catch(error=>reportStorageError(error,false));
-}
 window.addEventListener('storage',e=>{if(e.key?.startsWith(MK305_LEGACY_QUARANTINE))mk305ShowLegacyRescue()});
 mountAppHeader();
 mountRewardNotice();
