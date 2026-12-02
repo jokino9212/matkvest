@@ -1,0 +1,20 @@
+name: v306 stage 2 async IndexedDB regression
+on:
+  push:
+    branches: [fix/v306-stage2-idb-regression]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.56.1-noble
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [stage21_training_keyboard_audit,stage22_answer_drafts_browser,stage23_complex_answers_browser,stage24_attempt_lifecycle_browser,stage25_profile_isolation_browser,stage30_collection_media_browser,ux105_v107_browser,ux107_firstpaint_archive_browser,ux107_badge_firstpaint_browser,shop_progress_v874_browser_test]
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: node audits/${{ matrix.test }}.cjs

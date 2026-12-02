@@ -1,10 +1,11 @@
 'use strict';
+const {gotoApp,reloadApp,applicationHtml}=require('./v306_test_navigation.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {chromium}=require('playwright');
-const html=fs.readFileSync('index.html','utf8'),sw=fs.readFileSync('sw.js','utf8');
+const rawHtml=fs.readFileSync('index.html','utf8'),html=applicationHtml(rawHtml),sw=fs.readFileSync('sw.js','utf8');
 const cacheVersion=Number(sw.match(/const CACHE_NAME = "matkvest-iphone-v(\d+)";/)?.[1]);
 assert(Number.isInteger(cacheVersion)&&cacheVersion>=107,'First-paint and archive regression requires PWA v107 or newer');
-assert(sw.includes(crypto.createHash('sha256').update(html).digest('hex')));
+assert(sw.includes(crypto.createHash('sha256').update(rawHtml).digest('hex')));
 const head=html.indexOf('</head>'),catalog=html.indexOf('const SHOP_CATALOG='),render=html.indexOf('function openShop(');
 assert(head>0&&catalog>head&&render>catalog);
 for(const id of ['mk-ux106-profile-badge-sizes','mk-ux103-pet-style','mk-ux105-pet-art-style'])
@@ -23,7 +24,7 @@ const output='audits/ux107_firstpaint_archive_output';fs.mkdirSync(output,{recur
   const context=await browser.newContext({viewport:{width,height:880},isMobile:width<500,hasTouch:width<500});
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  await page.goto('file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
+  await gotoApp(page,'file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
   const initial=await page.evaluate(({original,ids})=>{
    const p=SHOP_CATALOG.pets;
    return {length:p.length,
@@ -51,7 +52,7 @@ const output='audits/ux107_firstpaint_archive_output';fs.mkdirSync(output,{recur
   assert.equal(seed.coins,620);
   assert.equal(seed.purchased.paidPrice,390);
   for(let attempt=0;attempt<3;attempt++){
-   await page.reload({waitUntil:'domcontentloaded'});
+   await reloadApp(page,{waitUntil:'domcontentloaded'});
    const inspect=await page.evaluate(()=>{
     const pet=SHOP_CATALOG.pets.find(x=>x.id==='pet_cat');
     const newPet=SHOP_CATALOG.pets.find(x=>x.id==='pet_axolotl');
@@ -89,7 +90,7 @@ const output='audits/ux107_firstpaint_archive_output';fs.mkdirSync(output,{recur
   assert.equal(sold.pet,'pet_none');assert.equal(sold.sales,1);
   await page.evaluate(()=>mk865SellItem('pets','pet_cat',0.4));
   assert.equal(await page.evaluate(()=>state.coins),776,'Double-credit old purchased pet');
-  await page.reload({waitUntil:'domcontentloaded'});
+  await reloadApp(page,{waitUntil:'domcontentloaded'});
   const persisted=await page.evaluate(()=>({coins:state.coins,pets:state.inventory.pets.slice(),
     history:state.saleHistory.filter(x=>x.type==='pets'&&x.id==='pet_cat').length}));
   assert.equal(persisted.coins,776);assert(!persisted.pets.includes('pet_cat'));assert.equal(persisted.history,1);

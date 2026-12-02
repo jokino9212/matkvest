@@ -1,4 +1,5 @@
 'use strict';
+const {gotoApp,reloadApp,applicationHtml}=require('./v306_test_navigation.cjs');
 const assert = require('node:assert/strict');
 const {withMatkvestBrowser} = require('./matkvest_browser_harness.cjs');
 
@@ -50,7 +51,7 @@ async function checkScreen(browser, url, width, scenario) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   try {
-    await page.goto(url, {waitUntil: 'domcontentloaded'});
+    await gotoApp(page,url, {waitUntil: 'domcontentloaded'});
     const fields = await openExercise(page, scenario);
     await fields.first().waitFor();
     for (const height of [740, 420]) {

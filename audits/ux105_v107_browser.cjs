@@ -1,4 +1,5 @@
 'use strict';
+const {gotoApp,reloadApp,applicationHtml}=require('./v306_test_navigation.cjs');
 /* UX105 future release gate: MUST NOT PASS unless ten real unique human-approved artworks have been integrated into v107. */
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
@@ -30,7 +31,7 @@ try{
 for(const width of [320,390,768,1280]){
  const page=await browser.newPage({viewport:{width,height:850},isMobile:width<500,hasTouch:width<500});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto('file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
+ await gotoApp(page,'file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
  const catalog=await page.evaluate((items)=>{
   const all=SHOP_CATALOG.pets;
   const entries=all.map(x=>({id:x.id,name:x.name,price:x.price,rarity:x.rarity,level:x.level,rewardOnly:!!x.rewardOnly}));
@@ -87,7 +88,7 @@ for(const width of [320,390,768,1280]){
  await page.close();
 }
  const page=await browser.newPage();
- await page.goto('file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
+ await gotoApp(page,'file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
  const alpha=await page.evaluate(async items=>{
   const ret=[];
   for(const item of items){

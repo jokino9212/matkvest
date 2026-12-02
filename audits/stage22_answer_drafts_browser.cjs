@@ -1,4 +1,5 @@
 'use strict';
+const {gotoApp,reloadApp,applicationHtml}=require('./v306_test_navigation.cjs');
 const assert = require('node:assert/strict');
 const {withMatkvestBrowser} = require('./matkvest_browser_harness.cjs');
 
@@ -85,7 +86,7 @@ async function checkDraft(browser, url, width, plan) {
   page.on('pageerror', error => pageErrors.push(error.message));
 
   try {
-    await page.goto(url, {waitUntil: 'domcontentloaded'});
+    await gotoApp(page,url, {waitUntil: 'domcontentloaded'});
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     await page.evaluate(grade => openGrade(grade), plan.grade);
     await startExercise(page, plan);
@@ -124,7 +125,7 @@ async function checkDraft(browser, url, width, plan) {
     assert.deepEqual(await exerciseState(page), before, 'In-place restore changed attempt or inputs');
 
     await context.setOffline(true);
-    await page.reload({waitUntil: 'domcontentloaded'});
+    await reloadApp(page,{waitUntil: 'domcontentloaded'});
     const resume = page.getByRole('alertdialog', {name: /незавершённая тренировка/});
     await resume.getByRole('button', {name: 'Продолжить', exact: true}).press('Enter');
     await check.waitFor();

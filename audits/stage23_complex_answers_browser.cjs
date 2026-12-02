@@ -1,4 +1,5 @@
 'use strict';
+const {gotoApp,reloadApp,applicationHtml}=require('./v306_test_navigation.cjs');
 const {chromium}=require('playwright');
 const path=require('node:path');
 const assert=require('node:assert/strict');
@@ -11,7 +12,7 @@ async function main(){
   const context=await browser.newContext({viewport:{width,height:740},isMobile:width<500,hasTouch:width<500});
   const page=await context.newPage();const pageErrors=[];
   page.on('pageerror',e=>pageErrors.push(e.message));
-  await page.goto('file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
+  await gotoApp(page,'file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
   const result=await page.evaluate(()=>{
    const testResults=[],problems=[];
    const asExact=({n,d})=>d===1?String(n):n+'/'+d;

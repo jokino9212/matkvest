@@ -1,4 +1,5 @@
 'use strict';
+const {gotoApp,reloadApp,applicationHtml}=require('./v306_test_navigation.cjs');
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const path=require('node:path');
@@ -11,7 +12,7 @@ async function main(){
   const page=await context.newPage();const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   try{
-   await page.goto('file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
+   await gotoApp(page,'file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
    const setup=await page.evaluate(()=>{
     const normalAvatar=catalogItem('avatars','av_fox');
     const avatar=normalAvatar||SHOP_CATALOG.avatars.find(a=>a.price>0&&!a.mk868Raster);
