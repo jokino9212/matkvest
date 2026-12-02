@@ -1,0 +1,3 @@
+# Stage 5 of 6: comprehensive regression
+Pinned base 7bbbbdd5a5aa90797f038ffe48e0e5ad2e13f09e; frontend SHA256 20dee547e85788b809b0cb377ded1e189ca09d60e1a5e989116c75b48975f9bd; sw SHA256 f9ad59ee9e558d83e69282304005405f44443b79c6b9d0255d96931d0b02c4f8. Stage 4 checkpoint retained. No re-materialization, no production/backend changes, synthetic profiles only.
+This gate is a consolidated integration run on the exact final bytes, not a rerun of historical candidate builders. Prior tests only repeated here where necessary to establish final-build coverage. 14 independent groups, 50 invocations. Cross-browser and remaining legacy workflow compatibility to be checked separately. Do not equate browser emulation with physical device testing.

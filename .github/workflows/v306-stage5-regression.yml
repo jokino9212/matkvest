@@ -1,0 +1,39 @@
+name: v306 stage 5 final frontend regression
+on:
+  push:
+    branches: [fix/v306-stage5-full-regression]
+    paths:
+      - .github/workflows/v306-stage5-regression.yml
+      - audits/v306_stage5_suite.cjs
+      - index.html
+      - sw.js
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.56.1-noble
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [learning-core, learning-matrix, quick-atomic, special-review, special-written, profiles, achievements, economy-race, economy-chests, visual, mobile, recovery, backups, migration]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Verify the exact pinned frontend
+        run: |
+          echo '20dee547e85788b809b0cb377ded1e189ca09d60e1a5e989116c75b48975f9bd  index.html' | sha256sum -c
+          python3 audits/g7_stage12_sync_pwa.py --check
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: node audits/v306_stage5_suite.cjs "${{ matrix.group }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage5-${{ matrix.group }}
+          path: audits/out/stage5-${{ matrix.group }}.json
+          if-no-files-found: warn
