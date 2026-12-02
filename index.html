@@ -10248,7 +10248,7 @@ function mk305QueueProtectedWrite(value){
   if(!mk306IsQuotaError(error)||!navigator.locks?.request)throw error;
   needsReserve=true;
   mk306FailedProfileWrites.set(event.id,event);
-  try{reportStorageError(error,false)}catch(_){}
+  // Do not display a fatal rescue warning before the locked retry has failed.
  }
  if(!needsReserve)mk305LocalProfiles=mk305Clone(local);
  if(!navigator.locks?.request){mk305LastWrite=Promise.resolve(true);return mk305LastWrite}
@@ -10294,7 +10294,11 @@ function mkV877ProtectedSet(key,value){
   }
   if(!mk305InsideWrite&&(key==="mq4"||key==="mq4_current_profile"))return;
  }
- return localStorage.setItem(key,value);
+ try{return localStorage.setItem(key,value)}catch(error){
+  if(key!=="mq4"||!mk305InsideWrite||!mk306IsQuotaError(error))throw error;
+  const doc=mk305ReadAuthority();
+  if(!doc||!mk305Same(doc.profiles[currentProfile],JSON.parse(value))||localStorage.getItem("mq4_profiles")!==mk305LegacyProjection(doc))throw error;
+ }
 }
 try{mk305LocalProfiles=mk305ReadProfiles()}catch(_){}
 let mkV877RecoveryExported=false;

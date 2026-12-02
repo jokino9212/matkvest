@@ -47,6 +47,7 @@ const path=require('node:path');
     if(JSON.stringify(a.profiles[saved.name].courseProgress)!==JSON.stringify(saved.base[saved.name].courseProgress))throw Error('Progress changed');
     if(a.history.some(x=>x.revision==='synthetic-old')||!quotaFailures||!eventKey||!eventRaw)throw Error('Quota fallback was not exercised');
     if(localStorage.getItem(eventKey)!==null)throw Error('Pending event not released');
+    if(document.getElementById('mk306-quota-rescue'))throw Error('Recovered quota falsely raised fatal rescue');
     // Simulate process interruption after commit but before deletion.
     original.call(localStorage,eventKey,eventRaw);
     await navigator.locks.request(MK305_PROFILE_LOCK,()=>mk305DrainWrites());
@@ -64,5 +65,49 @@ const path=require('node:path');
   },result.name);
   assert.deepEqual(restart,{coins:1245,xp:348,other:777,progress:4});
   console.log('PASS quota reserve, other pupil, inventory, progress, replay, reload',result);
+  const real=await page.evaluate(async(name)=>{
+    await mk305FlushWrites();
+    const check=(v,m)=>{if(!v)throw Error(m)};
+    const type='stickers',item=SHOP_CATALOG[type].find(x=>!x.rewardOnly&&x.price>0&&x.price<state.coins&&x.level<=levelFor(state.xp)&&!isOwned(type,x.id));
+    check(item,'No eligible synthetic purchase');
+    await buyShopItem(type,item.id);
+    await mk305FlushWrites();
+    const purchased=mk305ReadAuthority().profiles[name];
+    check(purchased.inventory[type].includes(item.id),'Purchase not persisted');
+    const balance=purchased.coins;
+    await buyShopItem(type,item.id);
+    check(mk305ReadAuthority().profiles[name].coins===balance,'Repeated purchase charged twice');
+    await navigator.locks.request(MK305_PROFILE_LOCK,()=>{
+      const doc=mk305ReadAuthority();
+      doc.history=[{revision:'real-quota-old',profiles:{large:{blob:'x'.repeat(250000)}}}];
+      localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));
+    });
+    const fill='__mk306_test_fill__';let lo=0,hi=8*1024*1024,failed=false;
+    while(hi-lo>1){
+      const mid=Math.floor((hi+lo)/2);
+      try{localStorage.setItem(fill,'x'.repeat(mid));lo=mid}
+      catch(e){if(!mk306IsQuotaError(e))throw e;failed=true;hi=mid}
+    }
+    check(failed,'Native quota not reached');
+    try{
+      state.coins+=7;profiles[currentProfile]=mk305Clone(state);
+      check(await mk305QueueProtectedWrite(JSON.stringify(profiles)),'Native quota retry failed');
+      const a=mk305ReadAuthority();
+      check(a.profiles[name].coins===balance+7,'Native quota balance mismatch');
+      check(a.profiles[name].inventory[type].includes(item.id),'Native quota lost purchase');
+      check(a.profiles['Synthetic second'].coins===777,'Native quota lost second student');
+      check(!a.history.some(x=>x.revision==='real-quota-old'),'Native reserve not reclaimed');
+      check(!document.getElementById('mk306-quota-rescue'),'Native recovered quota raised fatal rescue');
+      return {name,id:item.id,coins:balance+7};
+    }finally{localStorage.removeItem(fill)}
+  },result.name);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.evaluate(async(real)=>{
+    await mk305FlushWrites();
+    const a=mk305ReadAuthority();
+    if(a.profiles[real.name].coins!==real.coins||!a.profiles[real.name].inventory.stickers.includes(real.id)||a.profiles['Synthetic second'].coins!==777||a.profiles[real.name].courseProgress['g4:numbers'].best[0]!==4)throw Error('Native quota purchase/restart regression');
+  },real);
+  console.log('PASS native quota, repeated purchase, purchased inventory, repeated save and reload, no false rescue',real);
+
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
