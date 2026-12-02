@@ -139,7 +139,13 @@ jobs:
              assert.equal(await p.evaluate(()=>mk306QuotaRescueData().volatileState.coins),fixture.coins+11);
              prior=false;
              await p.evaluate(async()=>{const r=await navigator.serviceWorker.getRegistration();await r.update()});
-             await p.waitForFunction(async()=>{const r=await navigator.serviceWorker.getRegistration();return r?.waiting?.state==='installed'},undefined,{timeout:60000});
+             let waiting=false;
+             for(let i=0;i<240;i++){
+              waiting=await p.evaluate(async()=>{const r=await navigator.serviceWorker.getRegistration();return r?.waiting?.state==='installed'});
+              if(waiting)break;
+              await new Promise(r=>setTimeout(r,250));
+             }
+             assert(waiting,'new worker never reached waiting/installed');
              // Chromium does not dispatch the application message to a waiting worker.
              // Independently verify its exact precached HTML before activation.
              const staged=await p.evaluate(async hash=>{
