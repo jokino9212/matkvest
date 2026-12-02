@@ -1,0 +1,16 @@
+name: v306 IndexedDB migration candidate
+on:
+  push:
+    branches: [fix/v306-indexeddb-quota-migration]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.56.1-noble
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: node audits/v306_idb_migration_candidate_browser.cjs
