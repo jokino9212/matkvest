@@ -1,0 +1,57 @@
+name: v306 stage 5 browser engines and legacy workflows
+on:
+  push:
+    branches: [fix/v306-stage5-full-regression]
+    paths:
+      - .github/workflows/v306-stage5-engines.yml
+      - audits/v306_stage5_engines_browser.cjs
+      - audits/ux107_pwa_upgrade_v106_v107_browser.cjs
+      - audits/v306_stage5_suite.cjs
+      - audits/v306_stage5_persistent_browser.cjs
+      - audits/matkvest_browser_harness.cjs
+      - audits/stage27_compact_mobile_browser.cjs
+      - audits/stage28_offline_pwa_browser.cjs
+      - .github/workflows/stage26-storage-regression.yml
+      - index.html
+      - sw.js
+  pull_request:
+    branches: [fix/v306-stage4-recovery]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    if: github.repository == 'jokino9212/matkvest' && (github.ref == 'refs/heads/fix/v306-stage5-full-regression' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/v306-stage5-full-regression' && github.base_ref == 'fix/v306-stage4-recovery'))
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.56.1-noble
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [chromium, firefox, webkit, legacy-corrupt, legacy-quota, legacy-recovery, mobile, offline, historical-upgrade]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.group == 'historical-upgrade'
+        with:
+          ref: backup/pre-ux107-pets-main-20261110
+          path: baseline_v106
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: python3 audits/g7_stage12_sync_pwa.py --check
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: |
+          case "${{ matrix.group }}" in
+            chromium|firefox|webkit) MATKVEST_BROWSER="${{ matrix.group }}" node audits/v306_stage5_engines_browser.cjs ;;
+            legacy-corrupt) node audits/stage26_corrupt_storage_browser.cjs ;;
+            legacy-quota) node audits/stage26_quota_legacy_browser.cjs ;;
+            legacy-recovery) for width in 320 390 768; do node audits/v306_stage4_recovery_browser.cjs native "$width" && node audits/v306_stage4_recovery_browser.cjs abort "$width" || exit 1; done ;;
+            mobile) node audits/stage27_compact_mobile_browser.cjs ;;
+            offline) node audits/stage28_offline_pwa_browser.cjs ;;
+            historical-upgrade) for attempt in 1 2 3; do echo "Historical upgrade independent run $attempt"; node audits/ux107_pwa_upgrade_v106_v107_browser.cjs || exit 1; done ;;
+          esac

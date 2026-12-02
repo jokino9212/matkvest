@@ -5,7 +5,9 @@ const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
 const {ready}=require('./v306_bootstrap_test_helpers.cjs');
 withMatkvestBrowser(async(browser,url)=>{
  const group=process.argv[2];assert(['native','live','divergence','abort','stale'].includes(group));
- const ctx=await browser.newContext({serviceWorkers:'block',acceptDownloads:true,viewport:{width:390,height:844}});
+ const width=Number(process.argv[3]||390);
+ assert([320,390,768,1280].includes(width));
+ const ctx=await browser.newContext({serviceWorkers:'block',acceptDownloads:true,viewport:{width,height:width===320?568:844}});
  try{
   const seed=await ctx.newPage();
   await seed.route(url+'seed',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><title>seed</title>'}));await seed.goto(url+'seed');
@@ -52,6 +54,6 @@ withMatkvestBrowser(async(browser,url)=>{
   assert.equal(result.name,backup.currentProfile);assert(result.epoch);assert.deepEqual(result.archive,before.evidence);assert.deepEqual(result.source,before.native);
   for(const [name,profile] of Object.entries(backup.profiles)){assert.equal(result.profiles[name].profileId,profile.profileId);assert.equal(result.profiles[name].xp,profile.xp+result.rewards[name].xp);assert.equal(result.profiles[name].coins,profile.coins+result.rewards[name].coins)}
   await p.reload();await ready(p);assert.equal(await panel.count(),0);
-  console.log('PASS_STAGE4_EXPLICIT_RECOVERY',group,before.token,result.epoch);
+  console.log('PASS_STAGE4_EXPLICIT_RECOVERY',group,width,before.token,result.epoch);
  }finally{await ctx.close()}
 }).catch(e=>{console.error(e);process.exitCode=1});

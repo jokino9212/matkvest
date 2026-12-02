@@ -44,10 +44,10 @@ async function main(){
       cacheKeys:keys,online:navigator.onLine,swUrl:reg?.active?.scriptURL};
    });
    await page.reload({waitUntil:'domcontentloaded'});await ready(page);
-   await page.evaluate(()=>{
+   await page.evaluate(async()=>{
     if(!navigator.serviceWorker.controller)throw Error('Uncontrolled after reload');
-    openProfiles();document.getElementById('newProfileName').value='Офлайн ученик';createProfile();
-    state.xp=75;state.coins=97;persistSilently();
+    openProfiles();document.getElementById('newProfileName').value='Офлайн ученик';if(!await createProfile())throw Error('Profile creation failed');
+    state.xp=75;state.coins=97;persistSilently();if(!await mk305FlushWrites())throw Error('Save failed');
    });
    await ready(page);
    const offlineCache=await page.evaluate(async()=>({caches:await caches.keys(),controller:!!navigator.serviceWorker.controller}));
