@@ -1,0 +1,60 @@
+'use strict';
+const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+const {chromium}=require('playwright');
+(async()=>{
+ const root=process.cwd(), types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.webp':'image/webp','.css':'text/css'};
+ const server=http.createServer((req,res)=>{
+  const p=new URL(req.url,'http://localhost').pathname;
+  if(p==='/seed'){res.setHeader('Content-Type','text/html');return res.end('<!doctype html><title>seed</title>')}
+  const f=path.resolve(root,'.'+(p==='/'?'/index.html':p));if(!f.startsWith(root+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()){res.statusCode=404;return res.end()}
+  res.setHeader('Content-Type',types[path.extname(f)]||'application/octet-stream');fs.createReadStream(f).pipe(res);
+ });
+ await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
+ const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+ try{
+  const origin='http://127.0.0.1:'+server.address().port,ctx=await browser.newContext(),page=await ctx.newPage(),errors=[];
+  page.on('pageerror',e=>errors.push(String(e)));
+  await page.goto(origin+'/seed');
+  const native=await page.evaluate(()=>{
+   const a={profileId:'synthetic-a',mk305StorageGeneration:'gen-a',coins:150000,xp:100000,solved:7,courseProgress:{},questionHistory:{},inventory:{stickers:['st_pi']},fixture:'x'.repeat(1500000)};
+   const b={profileId:'synthetic-b',mk305StorageGeneration:'gen-b',coins:777,xp:20,solved:3};
+   localStorage.setItem('mq4_profiles',JSON.stringify({A:a,B:b}));localStorage.setItem('mq4_current_profile','A');
+   localStorage.setItem('mq4_v305_pending:pending-test',JSON.stringify({id:'pending-test',writer:'test',seq:1,at:1,name:'A',base:{A:{profileId:a.profileId,mk305StorageGeneration:a.mk305StorageGeneration,coins:a.coins}},local:{A:{profileId:a.profileId,mk305StorageGeneration:a.mk305StorageGeneration,coins:a.coins+3}}}));
+   let lo=0,hi=8*1024*1024;while(hi-lo>1){let n=(lo+hi)>>1;try{localStorage.setItem('unrelated-quota-fill','y'.repeat(n));lo=n}catch(e){if(e.name!=='QuotaExceededError')throw e;hi=n}}
+   let failed=false;try{localStorage.setItem('mq4_v305_authority',JSON.stringify({schema:1,profiles:{A:a,B:b},history:[],consumed:[]}))}catch(e){failed=e.name==='QuotaExceededError'}
+   if(!failed)throw Error('Native quota not exercised');
+   return JSON.stringify(Object.entries(localStorage).sort());
+  });
+  async function ready(){
+   await page.waitForFunction(()=>window.mk306Runtime?.ready||window.mk306Runtime?.failed,{},{timeout:90000});
+   assert.equal(await page.evaluate(()=>mk306Runtime.failed),false,await page.locator('#mk306-idb-failure').textContent({timeout:1000}).catch(()=>errors.join('\n')));
+   assert.equal(await page.evaluate(()=>mk305FlushWrites()),true);
+   assert.equal(await page.locator('#mk306-quota-rescue').count(),0);
+   assert.equal(await page.locator('#mk306-idb-failure').count(),0);
+  }
+  await page.goto(origin+'/index.html',{waitUntil:'domcontentloaded'});await ready();
+  let before=await page.evaluate(async()=>{
+   const p=JSON.parse((await mk306Runtime.readVerifiedLive()).rows.find(x=>x.key==='mq4_v305_authority').raw).profiles;
+   return {coins:p.A.coins,b:p.B.coins,solved:p.A.solved,original:JSON.stringify(mk306Runtime.original().map(x=>[x.key,x.raw]).sort())};
+  });
+  assert.equal(before.coins,150003);assert.equal(before.b,777);assert.equal(before.solved,7);assert.equal(before.original,native);
+  const item=await page.evaluate(()=>{openShop('stickers');const item=SHOP_CATALOG.stickers.find(x=>!x.rewardOnly&&!isOwned('stickers',x.id)&&x.price>0&&levelFor(state.xp)>=x.level);if(!item)throw Error('No purchasable sticker');return {id:item.id,price:item.price}});
+  // Real wrapped shop action, not an artificial edit of the authority.
+  await page.evaluate(id=>buyShopItem('stickers',id),item.id);await ready();
+  const after=await page.evaluate(async id=>{
+   const row=await mk306Runtime.readVerifiedLive(),p=JSON.parse(row.rows.find(x=>x.key==='mq4_v305_authority').raw).profiles;
+   return {coins:p.A.coins,owned:p.A.inventory.stickers.includes(id),old:p.A.inventory.stickers.includes('st_pi'),b:p.B.coins,solved:p.A.solved,pending:row.rows.some(x=>x.key.startsWith('mq4_v305_pending:'))};
+  },item.id);
+  assert.deepEqual(after,{coins:150003-item.price,owned:true,old:true,b:777,solved:7,pending:false});
+  await page.evaluate(()=>{state.solved+=1;save()});await ready();
+  await page.reload({waitUntil:'domcontentloaded'});await ready();
+  const restarted=await page.evaluate(async id=>{
+   const p=JSON.parse((await mk306Runtime.readVerifiedLive()).rows.find(x=>x.key==='mq4_v305_authority').raw).profiles;
+   return {coins:p.A.coins,owned:p.A.inventory.stickers.includes(id),b:p.B.coins,solved:p.A.solved,original:JSON.stringify(mk306Runtime.original().map(x=>[x.key,x.raw]).sort())};
+  },item.id);
+  assert.deepEqual(restarted,{coins:after.coins,owned:true,b:777,solved:8,original:native});
+  assert.deepEqual(errors,[]);
+  console.log('PASS full generated index, exhausted native quota, boot replay, shop debit, inventory, progress, two profiles, restart, original bytes, absent warning');
+  await ctx.close();
+ }finally{await browser.close();await new Promise(ok=>server.close(ok))}
+})().catch(e=>{console.error(e);process.exitCode=1});

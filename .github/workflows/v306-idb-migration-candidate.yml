@@ -9,8 +9,17 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     container: mcr.microsoft.com/playwright:v1.56.1-noble
-    timeout-minutes: 10
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
       - run: npm install --no-save --no-package-lock playwright@1.56.1
       - run: node audits/v306_idb_migration_candidate_browser.cjs
+      - run: python3 audits/v306_build_idb_frontend.py
+      - run: node audits/v306_idb_frontend_browser.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v306-idb-frontend-verified-candidate
+          path: |
+            index.html
+            sw.js
+          if-no-files-found: error

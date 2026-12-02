@@ -2,13 +2,14 @@
 (function(root){
 "use strict";
 const DB="matkvest-v306-profile-migration", STORE="snapshots", LIVE="live", LOCK="matkvest:mq4_profiles:v305";
-const relevant=k=>k==="mq4"||k.startsWith("mq4_")||k.startsWith("mk872_learning_draft_v1_")||k==="mk_v877_corrupt_profiles_rescue";
+const relevant=k=>k==="mq4"||k.startsWith("mq4_")||k.startsWith("mk872_learning_draft_v1_")||k==="mk_v877_corrupt_profiles_rescue"||k==="mq5_full"||k==="mq_dev_mode_enabled_870";
 function capture(storage){
  const rows=Object.keys(storage).filter(relevant).sort().map(key=>({key,raw:storage.getItem(key)}));
  if(rows.some(r=>typeof r.raw!=="string"))throw Error("SOURCE_CHANGED");
  const authority=rows.find(r=>r.key==="mq4_v305_authority");
  const legacy=rows.find(r=>r.key==="mq4_profiles");
- if(!authority&&!legacy)throw Error("NO_PROFILE_SOURCE");
+ const single=rows.find(r=>r.key==="mq4");
+ if(!authority&&!legacy&&single){const p=JSON.parse(single.raw);if(!p||typeof p!=="object"||Array.isArray(p))throw Error("INVALID_SINGLE_PROFILE");}
  const valid=p=>p&&typeof p==="object"&&!Array.isArray(p)&&Object.values(p).every(v=>v&&typeof v==="object"&&!Array.isArray(v));
  if(authority){const d=JSON.parse(authority.raw);if(d.schema!==1||!valid(d.profiles)||!Array.isArray(d.history)||!Array.isArray(d.consumed))throw Error("INVALID_AUTHORITY")}
  if(legacy&&!valid(JSON.parse(legacy.raw)))throw Error("INVALID_LEGACY");

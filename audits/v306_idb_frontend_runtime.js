@@ -1,0 +1,114 @@
+/* v306 frontend integration candidate: native source remains read-only. */
+(function(root){
+"use strict";
+const native=root.localStorage, api=root.mk306IdbMigration;
+const relevant=k=>k==="mq4"||k.startsWith("mq4_")||k.startsWith("mk872_learning_draft_v1_")||k==="mk_v877_corrupt_profiles_rescue"||k==="mq5_full"||k==="mq_dev_mode_enabled_870";
+let committed=new Map(), active=null, pending=0, critical=0, fatal=null, tail=Promise.resolve(), ready=false;
+const overlays=new Map(), failedOperations=[];
+const fromView=view=>new Map(Object.keys(view).map(k=>[k,view.getItem(k)]));
+const nativeRows=()=>Object.keys(native).sort().map(key=>({key,raw:native.getItem(key)}));
+function renderFatal(){
+ if(!fatal||!document.body||document.getElementById("mk306-idb-failure"))return;
+ document.body.inert=false;
+ const panel=document.createElement("section");panel.id="mk306-idb-failure";panel.setAttribute("role","alertdialog");
+ panel.style.cssText="position:fixed;inset:0;z-index:2147483647;background:#fff8ee;color:#642b18;display:grid;place-content:center;padding:24px;font:16px/1.5 system-ui";
+ const text=document.createElement("p");text.textContent="Не удалось подтвердить сохранение IndexedDB. Исходные данные не удалены. Не закрывайте страницу и скачайте аварийную копию.";
+ const detail=document.createElement("p");detail.textContent=String(fatal.message||fatal);
+ const download=document.createElement("button");download.textContent="Скачать аварийную копию";
+ download.onclick=()=>{
+  let app=null;try{if(typeof mk306QuotaRescueData==="function")app=mk306QuotaRescueData()}catch(_){}
+  const data={format:"matkvest_idb_integration_rescue_v1",automaticImport:false,native:nativeRows(),lastVerified:[...committed],queued:[...overlays].map(([key,o])=>({key,raw:o.raw})),failedOperations,app};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:"application/json"})),a=document.createElement("a");
+  a.href=url;a.download="MatKvest-IDB-rescue.json";panel.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ };
+ panel.append(text,detail,download);document.body.append(panel);
+}
+function fail(error){if(!fatal)fatal=error instanceof Error?error:Error(String(error));console.error("MatKvest IDB: unconfirmed operation",error);renderFatal()}
+function updateBusy(){if(document.body&&!fatal)document.body.inert=critical>0;}
+function settle(){
+ if(!pending&&!fatal){try{if(typeof mk306MaybeDismissQuotaRescue==="function")mk306MaybeDismissQuotaRescue()}catch(_){}}
+}
+function run(fn){
+ pending++;
+ const task=tail.then(async()=>{
+  if(fatal)throw fatal;
+  let next,after=[];
+  const receipt=await api.mutate(view=>{
+   active={view,after};
+   try{
+    const result=fn(view);
+    if(result&&typeof result.then==="function")throw Error("ASYNC_PROFILE_CALLBACK");
+    next=fromView(view);return result;
+   }finally{active=null}
+  },native);
+  if(!receipt.committed||!next)throw Error("UNCONFIRMED_PROFILE_WRITE");
+  committed=next;
+  for(const action of after){try{action()}catch(e){console.error("MatKvest: post-commit presentation",e)}}
+  return receipt.result;
+ });
+ tail=task.catch(fail).finally(()=>{pending--;settle()});
+ return task;
+}
+function runCritical(fn){
+ critical++;updateBusy();
+ return run(fn).finally(()=>{critical--;updateBusy()});
+}
+function defer(action){if(!active)return false;active.after.push(action);return true;}
+function getItem(key){
+ key=String(key);
+ if(!relevant(key))return native.getItem(key);
+ if(active)return active.view.getItem(key);
+ if(overlays.has(key))return overlays.get(key).raw;
+ return committed.get(key)??null;
+}
+function change(key,raw){
+ key=String(key);if(!relevant(key)){if(raw===null)native.removeItem(key);else native.setItem(key,raw);return}
+ if(fatal)throw fatal;
+ if(active){if(raw===null)active.view.removeItem(key);else active.view.setItem(key,raw);return}
+ const expected=getItem(key);if(expected===raw)return;
+ const token={raw};overlays.set(key,token);
+ run(view=>{
+  const actual=view.getItem(key);
+  if(actual!==expected&&actual!==raw)throw Error("CONCURRENT_STORAGE_CHANGE:"+key);
+  if(raw===null)view.removeItem(key);else view.setItem(key,raw);
+ }).then(()=>{if(overlays.get(key)===token)overlays.delete(key)},()=>{});
+}
+function keys(){
+ const result=new Set(Object.keys(native).filter(k=>!relevant(k)));
+ if(active){for(const k of Object.keys(active.view))result.add(k)}
+ else{for(const k of committed.keys())result.add(k);for(const [k,o] of overlays){if(o.raw===null)result.delete(k);else result.add(k)}}
+ return [...result];
+}
+const facade=new Proxy(Object.create(null),{
+ ownKeys:keys,
+ getOwnPropertyDescriptor:(_,k)=>typeof k==="string"&&getItem(k)!==null?{configurable:true,enumerable:true,writable:true,value:getItem(k)}:undefined,
+ get:(_,k)=>k==="getItem"?getItem:k==="setItem"?(k,v)=>change(k,String(v)):k==="removeItem"?k=>change(k,null):k==="key"?i=>keys()[i]??null:k==="length"?keys().length:k==="clear"?()=>{throw Error("PROFILE_STORAGE_CLEAR_FORBIDDEN")}:typeof k==="string"?getItem(k):undefined,
+ set:(_,k,v)=>{change(k,String(v));return true},
+ deleteProperty:(_,k)=>{change(k,null);return true}
+});
+async function flush(){
+ for(;;){const seen=tail;await seen;if(seen===tail&&!pending)break}
+ return !fatal;
+}
+function installGuards(){
+ root.addEventListener("beforeunload",e=>{if(pending||fatal){e.preventDefault();e.returnValue=""}});
+ document.addEventListener("click",e=>{if(fatal&&!e.target?.closest?.("#mk306-idb-failure")){e.preventDefault();e.stopImmediatePropagation()}},true);
+ root.addEventListener("storage",e=>{if(e.storageArea===native&&(e.key===null||relevant(e.key)))fail(Error("LEGACY_SOURCE_CHANGED"))});
+}
+async function boot(drain){
+ const row=await api.activate(native);
+ committed=new Map(row.rows.map(r=>[r.key,r.raw]));
+ // Recover durable v305 events before any normalizer or renderer reads the profiles.
+ await run(view=>{if(view.getItem("mq4_profiles")!==null||view.getItem("mq4_v305_authority")!==null)drain(view)});
+ Object.defineProperty(root,"localStorage",{configurable:true,get:()=>facade});
+}
+root.mk306Runtime=Object.freeze({
+ boot,installGuards,run,runCritical,defer,flush,fail,
+ unresolved:()=>!!fatal||pending>0,
+ recordFailure:(event)=>{failedOperations.push(event)},
+ original:nativeRows,
+ readVerifiedLive:()=>api.readLive(native),
+ markAppReady:()=>{ready=true;renderFatal()},
+ get ready(){return ready},get pending(){return pending},get failed(){return !!fatal}
+});
+})(globalThis);
