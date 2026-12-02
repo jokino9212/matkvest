@@ -1,0 +1,26 @@
+name: v306 stage 6 release readiness
+on:
+  push:
+    branches: [fix/v306-stage6-release-readiness]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release-overlay:
+    if: github.repository == 'jokino9212/matkvest' && github.ref == 'refs/heads/fix/v306-stage6-release-readiness'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and package accepted frontend only
+        run: python3 audits/v306_stage6_release_gate.py
+      - name: Upload review-only overlay
+        uses: actions/upload-artifact@v4
+        with:
+          name: v306-stage6-review-only-overlay
+          path: audits/out/stage6/
+          if-no-files-found: error
+          retention-days: 30
