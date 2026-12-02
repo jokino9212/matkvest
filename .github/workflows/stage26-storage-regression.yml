@@ -27,7 +27,21 @@ jobs:
         run: node audits/stage26_corrupt_storage_browser.cjs
       - name: Restore from explicit verified full backup
         if: ${{ !cancelled() }}
-        run: node audits/stage26_verified_recovery_browser.cjs
+        run: |
+          # The old test writes corruption through synchronous LocalStorage.
+          # The protected runtime rejects that write; test real native/live
+          # corruption and recovery through the actual boot failure UI instead.
+          if grep -q 'mk306Runtime.boot(drain)' index.html; then
+            for width in 320 390 768; do
+              node audits/v306_stage4_recovery_browser.cjs native "$width"
+              node audits/v306_stage4_recovery_browser.cjs abort "$width"
+            done
+            for scenario in live divergence stale; do
+              node audits/v306_stage4_recovery_browser.cjs "$scenario"
+            done
+          else
+            node audits/stage26_verified_recovery_browser.cjs
+          fi
       - name: Test legacy migration and quota error notification
         if: ${{ !cancelled() }}
         run: node audits/stage26_quota_legacy_browser.cjs

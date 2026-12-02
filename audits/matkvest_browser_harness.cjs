@@ -2,7 +2,7 @@
 const {readFile} = require('node:fs/promises');
 const {createServer} = require('node:http');
 const {extname, resolve, sep} = require('node:path');
-const {chromium} = require('playwright');
+const {chromium,firefox,webkit} = require('playwright');
 
 const root = resolve(__dirname, '..');
 const prefix = '/matkvest/';
@@ -37,11 +37,10 @@ async function withMatkvestBrowser(run) {
     server.listen(0, '127.0.0.1', resolve);
   });
   try {
-    const browser = await chromium.launch({
-      headless: true,
-      executablePath: process.env.MATKVEST_CHROMIUM || undefined,
-      args: ['--no-sandbox'],
-    });
+    const engine=process.env.MATKVEST_BROWSER||'chromium';
+    const type={chromium,firefox,webkit}[engine];
+    if(!type)throw Error('Unknown browser engine '+engine);
+    const browser=await type.launch({headless:true,...(engine==='chromium'?{executablePath:process.env.MATKVEST_CHROMIUM||undefined,args:['--no-sandbox']}:{})});
     try {
       await run(browser, 'http://127.0.0.1:' + server.address().port + prefix);
     } finally {

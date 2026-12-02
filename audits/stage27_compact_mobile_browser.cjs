@@ -1,5 +1,6 @@
 'use strict';
 const {chromium}=require('playwright');
+const {gotoApp}=require('./v306_test_navigation.cjs');
 const path=require('node:path');
 const url='file://'+path.resolve('index.html');
 
@@ -21,7 +22,7 @@ async function main(){
   ]){
    const page=await context.newPage();const pageErrors=[];
    page.on('pageerror',e=>pageErrors.push(e.message));
-   await page.goto(url,{waitUntil:'domcontentloaded'});
+   await gotoApp(page,url,{waitUntil:'domcontentloaded'});
    try{
     await page.waitForTimeout(110);
     const result=await page.evaluate(init=>{
