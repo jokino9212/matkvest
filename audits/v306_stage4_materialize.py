@@ -18,6 +18,96 @@ marker='\n const html='
 assert outer.count(marker)==1
 start=outer.index(marker)+len(marker)
 s,n=json.JSONDecoder().raw_decode(outer[start:])
+# Export is a read of one independently verified authority, not a save from a
+# stale tab. Full copies include settings and the per-profile learning drafts.
+def region(s,begin,end,body):
+    assert s.count(begin)==1 and s.count(end)==1,(begin,end)
+    a=s.index(begin);b=s.index(end,a)
+    return s[:a]+body+'\n'+s[b:]
+s=region(s,'function exportBackup(scope="all"){','function lastBackupText(){','''async function mk306MakeVerifiedBackup(scope="all"){
+ if(!["all","current"].includes(scope)||!await mk305FlushWrites())throw Error("BACKUP_UNCONFIRMED");
+ const row=await mk306Runtime.readVerifiedLive(),map=new Map(row.rows.map(r=>[r.key,r.raw]));
+ const doc=JSON.parse(map.get("mq4_v305_authority")),selectedName=Object.keys(doc.profiles).find(n=>doc.profiles[n].profileId===state.profileId);
+ if(scope==="current"&&!selectedName)throw Error("BACKUP_PROFILE_CHANGED");
+ const selected=scope==="current"?{[selectedName]:doc.profiles[selectedName]}:doc.profiles;
+ const current=selectedName||Object.keys(selected)[0];
+ if(!current)throw Error("BACKUP_EMPTY");
+ const settings=JSON.parse(map.get(APP_SETTINGS_KEY)||"{}"),ids=new Set(Object.values(selected).map(p=>p.profileId));
+ const drafts=row.rows.filter(r=>r.key.startsWith(MK872_DRAFT_PREFIX)&&ids.has(decodeURIComponent(r.key.slice(MK872_DRAFT_PREFIX.length))));
+ return {format:BACKUP_FORMAT,version:BACKUP_VERSION,app:"МатКвест",exportedAt:new Date().toISOString(),scope,currentProfile:current,profiles:selected,drafts,
+  ...(scope==="all"?{teacherSettings:normalizeTeacherSettings(settings.teacherSettings),appSettings:settings}:{})};
+}
+async function exportBackup(scope="all"){
+ try{
+  const data=await mk306MakeVerifiedBackup(scope),date=isoDateForFile();
+  const filename=scope==="current"?"МатКвест - "+safeFilePart(data.currentProfile)+" - резервная копия - "+date+".json":"МатКвест - полная резервная копия - "+date+".json";
+  downloadJsonObject(data,filename);
+  localStorage.setItem("mq4_last_backup",new Date().toISOString());
+  if(await mk306Runtime.flush())rewardPop(scope==="current"?"Профиль сохранён в файл":"Резервная копия сохранена");
+  openDataManager();
+ }catch(e){rewardPop("Не удалось подтвердить резервную копию");console.error(e)}
+}''')
+s=once(s,'function openDataManager(){\n syncCurrentForBackup();','function openDataManager(){')
+s=once(s,'function analyzeImport(data){\n syncCurrentForBackup();','function analyzeImport(data){')
+s=once(s,' if(!data.profiles||typeof data.profiles!=="object"||Array.isArray(data.profiles))',' if(!["all","current",undefined].includes(data.scope))return "Некорректный объём копии.";\n if(!data.profiles||typeof data.profiles!=="object"||Array.isArray(data.profiles))')
+s=once(s,' for(const name of names){\n   if(!name||!data.profiles[name]',' const ids=new Set();\n for(const name of names){\n   if(!name.trim()||!mk306ValidProfileName(name)||!data.profiles[name]')
+s=once(s,'return "В копии повреждён один из профилей.";\n }\n return "";','''return "В копии повреждён один из профилей.";
+   const p=data.profiles[name];
+   if(p.profileId!==undefined&&p.profileId!==null){if(typeof p.profileId!=="string"||!p.profileId||ids.has(p.profileId))return "Повторный или некорректный ID ученика.";ids.add(p.profileId)}
+   for(const k of ["coins","xp"])if(p[k]!==undefined&&(!Number.isSafeInteger(p[k])||p[k]<0))return "Некорректный баланс ученика.";
+ }
+ return "";''')
+s=once(s,' reader.onload=()=>{\n   try{\n     const data=JSON.parse(String(reader.result||""));',' reader.onload=async()=>{\n   try{\n     const data=JSON.parse(String(reader.result||""));')
+s=once(s,'     pendingImport=data;pendingImportFilename=file.name||"";pendingConflictResolutions={};','     if(!await mk306ProfileMutation(()=>true))throw Error("IMPORT_READ_UNCONFIRMED");\n     pendingImport=data;pendingImportFilename=file.name||"";pendingConflictResolutions={};')
+# Confirmed full replacement uses atomic recovery and archives old authority.
+s=once(s,'function confirmReplaceImport(recoveryError=null){','let mk306ReplaceToken=null;\nasync function confirmReplaceImport(recoveryError=null){')
+s=once(s,' if(!pendingImport)return openDataManager();\n const title="⚠️ Заменить все данные?";',' if(!pendingImport)return openDataManager();\n if(pendingImport.scope==="current")return showImportError("Для замены всех данных нужна полная копия. Используйте умное объединение.");\n if(!await mk305FlushWrites())return;\n mk306ReplaceToken=(await mk306Runtime.inspectRecovery()).token;\n const title="⚠️ Заменить все данные?";')
+s=region(s,'function replaceWithPendingImport(){','function save(){','''async function replaceWithPendingImport(){
+ const data=pendingImport,token=mk306ReplaceToken;
+ if(!data||!token||data.scope==="current")return;
+ try{
+  if(!await mk305FlushWrites())throw Error("IMPORT_UNCONFIRMED");
+  const inspection=await mk306Runtime.inspectRecovery();
+  if(inspection.token!==token)throw Error("RECOVERY_PREVIEW_STALE");
+  const live=await mk306Runtime.readVerifiedLive(),latest=JSON.parse(live.rows.find(r=>r.key===MK305_AUTHORITY_KEY).raw).profiles;
+  const imported=Object.create(null);
+  for(const [name,p] of Object.entries(data.profiles)){
+   const prof=normalizeImportedProfile(p),old=Object.values(latest).find(x=>x.profileId===prof.profileId);
+   if(old)mk305PreserveChestOnReplacement(deepCopy(old),prof);
+   if(Object.values(imported).some(x=>x.profileId===prof.profileId))throw Error("DUPLICATE_PROFILE_ID");
+   imported[name]=prof;
+  }
+  const nextName=Object.hasOwn(imported,data.currentProfile)?data.currentProfile:Object.keys(imported)[0];
+  const receipt=await mk306Runtime.restoreFull({...data,version:4,scope:"all",currentProfile:nextName,profiles:imported},token);
+  if(!receipt.committed)throw Error("IMPORT_UNCONFIRMED");
+  location.reload();
+ }catch(e){showImportError("Восстановление не подтверждено: "+String(e.message||e)+". Выберите файл заново.")}
+}''')
+# The preview is read-only. Recompute plan from fresh profiles inside the
+# transaction and require confirmation again if it has changed.
+s=once(s,'function applySmartImport(){','async function applySmartImport(){')
+s=once(s,' if(!pendingImportPlan)return openDataManager();\n syncCurrentForBackup();\n let added=0,merged=0,unchanged=0,skipped=0;',''' if(!pendingImportPlan||!pendingImport)return openDataManager();
+ const originalPlan=pendingImportPlan,data=pendingImport;
+ const result=await mk306ProfileMutation(()=>{
+ const fresh=analyzeImport(data);
+ const summary=rows=>rows.map(r=>[r.type,r.importName,r.localName||null,r.local?.profileId||null,r.local||null]);
+ if(!mk305Same(summary(fresh),summary(originalPlan)))return {stale:true};
+ pendingImportPlan=fresh;
+ let added=0,merged=0,unchanged=0,skipped=0;''')
+s=once(s,' normalizeReports();normalizeShop();save();\n const result={added,merged,unchanged,skipped};\n pendingImport=null;pendingImportPlan=null;pendingConflictResolutions={};\n showSmartImportResult(result);',''' if(added||merged){normalizeReports();normalizeShop();save()}
+ return {added,merged,unchanged,skipped};
+ });
+ if(!result)return;
+ if(result.stale){pendingConflictResolutions={};return showImportPreview(data,pendingImportFilename)}
+ pendingImport=null;pendingImportPlan=null;pendingConflictResolutions={};
+ showSmartImportResult(result);''')
+# Importing a single pupil must not replace teacher settings. Full smart merge
+# only copies teacher settings when explicitly supplied by the full backup.
+s=once(s,'if(pendingImport?.scope==="all"&&pendingImport?.teacherSettings){teacherSettings=normalizeTeacherSettings(pendingImport.teacherSettings);saveTeacherSettings();teacherUnlocked=false}','''if(pendingImport?.scope==="all"&&pendingImport?.teacherSettings){
+ const latest=JSON.parse(localStorage.getItem(APP_SETTINGS_KEY)||"{}");
+ teacherSettings=normalizeTeacherSettings(pendingImport.teacherSettings);appSettings={...latest,teacherSettings};
+ localStorage.setItem(APP_SETTINGS_KEY,JSON.stringify(appSettings));teacherUnlocked=false;
+}''')
 s,count=re.subn(r'\?v=30604(?=["\'])','?v=30605',s)
 assert count>=19
 token=json.dumps(s,ensure_ascii=False).replace('<',r'\u003c').replace('\u2028',r'\u2028').replace('\u2029',r'\u2029')

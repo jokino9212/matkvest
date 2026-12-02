@@ -43,14 +43,14 @@ withMatkvestBrowser(async(browser,url)=>{
    assert.deepEqual(await p.evaluate(()=>mk306Runtime.inspectRecovery()),before);
    await p.reload();await panel.waitFor();await select();
   }
-  await confirm.click();await ready(p);
+  await Promise.all([p.waitForEvent('framenavigated',{predicate:f=>f===p.mainFrame()}),confirm.click()]);await ready(p);
   assert.equal(await panel.count(),0);
   const result=await p.evaluate(async token=>{
    const live=await mk306Runtime.readVerifiedLive(),doc=JSON.parse(live.rows.find(r=>r.key==='mq4_v305_authority').raw);
-   return {profiles:doc.profiles,name:currentProfile,archive:await mk306IdbMigration.readVerified(token),source:await mk306IdbMigration.readVerified(live.sourceHash),epoch:live.recoveryEpoch};
+   return {profiles:doc.profiles,rewards:Object.fromEntries(Object.entries(doc.profiles).map(([name,p])=>[name,ACHIEVEMENTS.filter(a=>p.achievementUnlocks?.[a.id]?.rewardGranted).reduce((sum,a)=>({coins:sum.coins+Number(a.reward?.coins||0),xp:sum.xp+Number(a.reward?.xp||0)}),{coins:0,xp:0})])),name:currentProfile,archive:await mk306IdbMigration.readVerified(token),source:await mk306IdbMigration.readVerified(live.sourceHash),epoch:live.recoveryEpoch};
   },before.token);
   assert.equal(result.name,backup.currentProfile);assert(result.epoch);assert.deepEqual(result.archive,before.evidence);assert.deepEqual(result.source,before.native);
-  for(const [name,profile] of Object.entries(backup.profiles)){assert.equal(result.profiles[name].profileId,profile.profileId);assert.equal(result.profiles[name].xp,profile.xp);assert(result.profiles[name].coins>=profile.coins)}
+  for(const [name,profile] of Object.entries(backup.profiles)){assert.equal(result.profiles[name].profileId,profile.profileId);assert.equal(result.profiles[name].xp,profile.xp+result.rewards[name].xp);assert.equal(result.profiles[name].coins,profile.coins+result.rewards[name].coins)}
   await p.reload();await ready(p);assert.equal(await panel.count(),0);
   console.log('PASS_STAGE4_EXPLICIT_RECOVERY',group,before.token,result.epoch);
  }finally{await ctx.close()}

@@ -211,7 +211,8 @@ async function restoreFull(data,token,storage=localStorage){
   const doc={schema:1,revision:rev,profiles,history:[],consumed:[]};
   const projection=Object.fromEntries(Object.entries(profiles).map(([name,p])=>[name,{...p,mk305LegacyRevision:rev}]));
   const map=new Map([["mq4_v305_authority",JSON.stringify(doc)],["mq4_profiles",JSON.stringify(projection)],["mq4_current_profile",data.currentProfile],["mq4",JSON.stringify(profiles[data.currentProfile])]]);
-  if(data.teacherSettings)map.set("mq4_app_settings",JSON.stringify({teacherSettings:data.teacherSettings}));
+  if(data.appSettings!==undefined){if(!data.appSettings||typeof data.appSettings!=="object"||Array.isArray(data.appSettings))throw Error("INVALID_BACKUP_SETTINGS");map.set("mq4_app_settings",JSON.stringify({...data.appSettings,teacherSettings:data.teacherSettings||data.appSettings.teacherSettings||{}}))}
+  else if(data.teacherSettings)map.set("mq4_app_settings",JSON.stringify({teacherSettings:data.teacherSettings}));
   // Keep only verified drafts belonging to this exact backup, if supplied.
   if(data.drafts!==undefined){
    if(!Array.isArray(data.drafts))throw Error("INVALID_BACKUP_DRAFTS");

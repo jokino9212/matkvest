@@ -1,0 +1,44 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs/promises');
+const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
+const {ready}=require('./v306_bootstrap_test_helpers.cjs');
+withMatkvestBrowser(async(browser,url)=>{
+ const group=process.argv[2];assert(['export','replace','merge'].includes(group));
+ const ctx=await browser.newContext({serviceWorkers:'block',acceptDownloads:true});
+ try{
+  const fresh=async()=>{const p=await ctx.newPage();await p.goto(url);await ready(p);return p};
+  const a=await fresh(),b=await fresh();
+  await a.evaluate(async()=>{state.coins=777;state.xp=10000;save();await mk305FlushWrites()});
+  const get=async p=>p.evaluate(()=>mk306MakeVerifiedBackup('all'));
+  const before=await get(a);
+  await b.evaluate(async()=>{state.coins+=23;save();await mk305FlushWrites()});
+  const latest=await get(a);assert.equal(latest.profiles[latest.currentProfile].coins,before.profiles[before.currentProfile].coins+23);
+  if(group==='export'){
+   const download=a.waitForEvent('download');await a.evaluate(()=>exportBackup('all'));const d=await download;
+   const file=JSON.parse(await fs.readFile(await d.path(),'utf8'));assert.deepEqual(file.profiles,latest.profiles);
+   assert.deepEqual(file.drafts,latest.drafts);
+   const one=await a.evaluate(()=>mk306MakeVerifiedBackup('current'));assert.equal(Object.keys(one.profiles).length,1);assert(!Object.hasOwn(one,'teacherSettings'));
+   console.log('PASS_STAGE4_VERIFIED_EXPORT',file.currentProfile);
+  }else if(group==='replace'){
+   await a.evaluate(async()=>{pendingImport=await mk306MakeVerifiedBackup('all');await confirmReplaceImport()});
+   const old=await a.evaluate(()=>mk306Runtime.inspectRecovery());
+   await Promise.all([a.waitForEvent('framenavigated',{predicate:f=>f===a.mainFrame()}),a.evaluate(()=>replaceWithPendingImport()).catch(e=>{if(!String(e).includes('Execution context was destroyed'))throw e})]);await ready(a);
+   const after=await get(a);assert.equal(after.profiles[after.currentProfile].profileId,latest.profiles[latest.currentProfile].profileId);
+   assert.equal(after.profiles[after.currentProfile].coins,latest.profiles[latest.currentProfile].coins);
+   assert.deepEqual(await a.evaluate(token=>mk306IdbMigration.readVerified(token),old.token),old.evidence);
+   // A tab alive before replacement cannot append a stale operation to the new epoch.
+   const stale=await b.evaluate(async()=>{state.coins+=100;save();return mk305FlushWrites()});assert.equal(stale,false);
+   const final=await get(a);assert.deepEqual(final.profiles,after.profiles);
+   console.log('PASS_STAGE4_FULL_REPLACEMENT_EPOCH');
+  }else{
+   const incoming={format:'matkvest-4-backup',version:1,scope:'current',currentProfile:'Проба импорт',profiles:{'Проба импорт':{coins:17,xp:10,courseProgress:{},questionHistory:{}}}};
+   const plan=await a.evaluate(data=>{pendingImport=data;pendingImportPlan=analyzeImport(data);return pendingImportPlan.map(r=>r.type)},incoming);assert.deepEqual(plan,['add']);
+   await a.evaluate(()=>applySmartImport());await ready(a);
+   const after=await get(a);assert(after.profiles['Проба импорт']?.profileId);
+   const stable=await a.evaluate(async()=>{const copy=await mk306MakeVerifiedBackup('current');pendingImport=copy;pendingImportPlan=analyzeImport(copy);await applySmartImport();return mk306MakeVerifiedBackup('all')});
+   assert.equal(Object.keys(stable.profiles).length,Object.keys(after.profiles).length);
+   assert.equal(stable.profiles['Проба импорт'].profileId,after.profiles['Проба импорт'].profileId);
+   console.log('PASS_STAGE4_LEGACY_IMPORT');
+  }
+ }finally{await ctx.close()}
+}).catch(e=>{console.error(e);process.exitCode=1});
