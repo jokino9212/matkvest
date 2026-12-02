@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs/promises');
 const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
 const {ready}=require('./v306_bootstrap_test_helpers.cjs');
 withMatkvestBrowser(async(browser,url)=>{
- const group=process.argv[2];assert(['export','replace','merge','draft'].includes(group));
+ const group=process.argv[2];assert(['export','replace','merge','draft','single-draft'].includes(group));
  const ctx=await browser.newContext({serviceWorkers:'block',acceptDownloads:true});
  try{
   const fresh=async()=>{const p=await ctx.newPage();await p.goto(url);await ready(p);return p};
@@ -19,6 +19,32 @@ withMatkvestBrowser(async(browser,url)=>{
    assert.deepEqual(file.drafts,latest.drafts);
    const one=await a.evaluate(()=>mk306MakeVerifiedBackup('current'));assert.equal(Object.keys(one.profiles).length,1);assert(!Object.hasOwn(one,'teacherSettings'));
    console.log('PASS_STAGE4_VERIFIED_EXPORT',file.currentProfile);
+  }else if(group==='single-draft'){
+   const source=await a.evaluate(async()=>{
+    startG7QuizStage('g7:rational_numbers_forms',0);
+    if(!mk872PersistDraft()||!await mk305FlushWrites())throw Error('draft not committed');
+    const d=mk872ReadDraft(),backup=await mk306MakeVerifiedBackup('current');
+    return {backup,id:d.profileId,attempt:d.attemptId,generation:state.mk305StorageGeneration};
+   });
+   const destination=await browser.newContext({serviceWorkers:'block'});
+   try{
+    const p=await destination.newPage();await p.goto(url);await ready(p);
+    const existing=await p.evaluate(()=>state.profileId);
+    // Distinct name for the imported student, retain ID and draft.
+    const original=source.backup.currentProfile,copy=structuredClone(source.backup);
+    copy.profiles={'Импортированный ученик':copy.profiles[original]};copy.currentProfile='Импортированный ученик';
+    const invalid=structuredClone(copy);invalid.drafts[0].raw=JSON.stringify({...JSON.parse(invalid.drafts[0].raw),profileId:existing});
+    assert.match(await p.evaluate(data=>validateBackupObject(data),invalid),/чужой черновик/);
+    await p.evaluate(()=>openDataManager());
+    const input=p.locator('input[type=file]').first();await input.setInputFiles({name:'student.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(copy))});
+    await p.getByRole('heading',{name:/Предпросмотр умного импорта/}).waitFor();
+    await p.getByRole('button',{name:'Умно объединить',exact:true}).click();
+    await p.getByRole('heading',{name:/Импорт завершён/}).waitFor();await ready(p);
+    const restored=await p.evaluate(()=>{const d=mk872ReadDraft();return {id:state.profileId,attempt:d?.attemptId,usable:mk872DraftUsable(d),generation:state.mk305StorageGeneration,ids:Object.values(profiles).map(p=>p.profileId)}});
+    assert.equal(restored.id,source.id);assert.equal(restored.attempt,source.attempt);assert(restored.usable);assert.notEqual(restored.generation,source.generation);assert(restored.ids.includes(existing));
+    await p.reload();await ready(p);assert.equal(await p.evaluate(()=>mk872ReadDraft()?.attemptId),source.attempt);
+    console.log('PASS_STAGE4_SINGLE_STUDENT_DRAFT_IMPORT');
+   }finally{await destination.close()}
   }else if(group==='draft'){
    const fixture=await a.evaluate(async()=>{
     startG7QuizStage('g7:rational_numbers_forms',0);

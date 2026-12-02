@@ -149,6 +149,57 @@ s=once(s,'function showBackupDialog(screen,model,actions,fallback){\n showVueRep
   host.append(text,button);modal.append(host);
  }
 }''')
+# An imported profile has a new local generation; a merge retains the
+# existing local generation and replay markers. Do not copy stale authority
+# metadata from another device.
+s=once(s,'function normalizeImportedProfile(p,{assignId=true}={}){','''function mk306ImportedNewProfile(p){
+ const profile=normalizeImportedProfile(p);
+ profile.mk305StorageGeneration=crypto.randomUUID();delete profile.mk305AppliedSaves;return profile;
+}
+function mk306ImportedMerge(local,incoming,forcedId){
+ const result=mergeSameStudent(local,incoming,forcedId);
+ result.mk305StorageGeneration=local.mk305StorageGeneration||crypto.randomUUID();
+ result.mk305AppliedSaves=Array.isArray(local.mk305AppliedSaves)?deepCopy(local.mk305AppliedSaves):[];
+ return result;
+}
+function mk306ValidateBackupDrafts(data){
+ if(data.drafts===undefined)return "";
+ if(!Array.isArray(data.drafts))return "Некорректный список черновиков.";
+ const ids=new Set(Object.values(data.profiles).map(p=>p.profileId)),seen=new Set();
+ try{
+  for(const row of data.drafts){
+   const key=row?.key;
+   if(typeof key!=="string"||!key.startsWith(MK872_DRAFT_PREFIX)||seen.has(key)||typeof row.raw!=="string")throw Error();
+   const id=decodeURIComponent(key.slice(MK872_DRAFT_PREFIX.length)),d=JSON.parse(row.raw);
+   if(!ids.has(id)||d.profileId!==id||![1,2].includes(d.schema)||!["block","quick"].includes(d.mode)||typeof d.attemptId!=="string"||!d.values||typeof d.values!=="object")throw Error();
+   seen.add(key);
+  }
+ }catch(e){return "Некорректный или чужой черновик занятия."}
+ return "";
+}
+function mk306ImportDraft(data,source,profile){
+ if(!source.profileId||source.profileId!==profile.profileId)return false;
+ const key=mk872DraftKey(profile.profileId),row=data.drafts?.find(r=>r.key===key);
+ if(!row||localStorage.getItem(key)!==null)return false;
+ const d=JSON.parse(row.raw);
+ if(profile.activeAttempt?.id!==d.attemptId||profile.attemptHistory?.some(r=>r.id===d.attemptId&&r.status==="finished"))return false;
+ localStorage.setItem(key,row.raw);return true;
+}
+function normalizeImportedProfile(p,{assignId=true}={}){''')
+s=once(s,' return "";\n}\nfunction readBackupFile(file){',' return mk306ValidateBackupDrafts(data);\n}\nfunction readBackupFile(file){')
+# Only mutate the actual smart import body; other import helpers are unchanged.
+a=s.index('async function applySmartImport(){');b=s.index('function showSmartImportResult(',a)
+body=s[a:b]
+body=once(body,' if(!pendingImportPlan||!pendingImport)return openDataManager();',' if(!pendingImportPlan||!pendingImport)return openDataManager();\n const invalid=validateBackupObject(pendingImport);if(invalid)return showImportError(invalid);')
+body=once(body,' let firstAffected=null;',' let firstAffected=null;')
+body=once(body,'   if(r.type==="same"){unchanged++;continue}','   if(r.type==="same"){mk306ImportDraft(data,r.incoming,profiles[r.localName]);unchanged++;continue}')
+body=once(body,'     const p=normalizeImportedProfile(r.incoming);\n     let name=r.importName;','     const p=mk306ImportedNewProfile(r.incoming);\n     let name=r.importName;')
+body=once(body,'     profiles[name]=p;added++;firstAffected=firstAffected||name;continue;','     profiles[name]=p;mk306ImportDraft(data,r.incoming,p);added++;firstAffected=firstAffected||name;continue;')
+body=once(body,'     profiles[r.localName]=mergeSameStudent(profiles[r.localName],r.incoming,profiles[r.localName].profileId);','     profiles[r.localName]=mk306ImportedMerge(profiles[r.localName],r.incoming,profiles[r.localName].profileId);\n     mk306ImportDraft(data,r.incoming,profiles[r.localName]);')
+body=once(body,'     profiles[r.localName]=mergeSameStudent(profiles[r.localName],r.incoming,forced);','     profiles[r.localName]=mk306ImportedMerge(profiles[r.localName],r.incoming,forced);\n     mk306ImportDraft(data,r.incoming,profiles[r.localName]);')
+body=once(body,'     const p=normalizeImportedProfile(r.incoming);\n     // Если у импортируемого','     const p=mk306ImportedNewProfile(r.incoming);\n     // Если у импортируемого')
+body=once(body,'     profiles[name]=p;added++;firstAffected=firstAffected||name;','     profiles[name]=p;mk306ImportDraft(data,r.incoming,p);added++;firstAffected=firstAffected||name;')
+s=s[:a]+body+s[b:]
 s,count=re.subn(r'\?v=30604(?=["\'])','?v=30605',s)
 assert count>=19
 token=json.dumps(s,ensure_ascii=False).replace('<',r'\u003c').replace('\u2028',r'\u2028').replace('\u2029',r'\u2029')
