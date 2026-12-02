@@ -42,7 +42,7 @@ const http=require('node:http'),fs=require('node:fs');
  const core=html.slice(start,end);
  const nativeBefore=await page.evaluate(()=>JSON.stringify(Object.entries(localStorage).sort()));
  const run=await page.evaluate(async core=>{
-  const build=new Function('localStorage','let mkV877CorruptProfiles=false; function reportStorageError(e){throw e}\\n'+core+'\\nreturn {drain:mk305DrainWrites,publish:mk305PublishProfiles,read:mk305ReadAuthority};');
+  const build=new Function('localStorage','let mkV877CorruptProfiles=false; function reportStorageError(e){throw e}\n'+core+'\nreturn {drain:mk305DrainWrites,publish:mk305PublishProfiles,read:mk305ReadAuthority};');
   const first=await mk306IdbMigration.activate();
   const drained=await mk306IdbMigration.mutate(view=>build(view).drain());
   const bought=await mk306IdbMigration.mutate(view=>{
@@ -68,7 +68,7 @@ const http=require('node:http'),fs=require('node:fs');
  });
  await Promise.all([increment(page),increment(second)]);
  const after=await page.evaluate(async core=>{
-  const build=new Function('localStorage','let mkV877CorruptProfiles=false; function reportStorageError(e){throw e}\\n'+core+'\\nreturn {drain:mk305DrainWrites};');
+  const build=new Function('localStorage','let mkV877CorruptProfiles=false; function reportStorageError(e){throw e}\n'+core+'\nreturn {drain:mk305DrainWrites};');
   await mk306IdbMigration.mutate(view=>build(view).drain());
   const row=await mk306IdbMigration.readLive(),get=k=>row.rows.find(r=>r.key===k)?.raw;
   const p=JSON.parse(get('mq4_v305_authority')).profiles;
