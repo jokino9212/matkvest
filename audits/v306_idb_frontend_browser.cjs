@@ -30,7 +30,14 @@ const {createHash}=require('node:crypto'),{execFileSync}=require('node:child_pro
   assert.equal(await controllerHash(),oldHash);
   serveLegacy=false;
   await page.evaluate(()=>navigator.serviceWorker.getRegistration().then(r=>r.update()));
-  await page.waitForFunction(async hash=>{const c=navigator.serviceWorker.controller;if(c?.state!=='activated')return false;return new Promise(ok=>{const ch=new MessageChannel(),timer=setTimeout(()=>ok(false),3000);ch.port1.onmessage=e=>{clearTimeout(timer);ok(e.data.hash===hash)};c.postMessage({type:'MK306_QUOTA_BUILD'},[ch.port2])})},expectedHash,{timeout:90000});
+  const deadline=Date.now()+90000;
+  let actualHash=null;
+  while(Date.now()<deadline){
+   actualHash=await controllerHash().catch(()=>null);
+   if(actualHash===expectedHash)break;
+   await new Promise(ok=>setTimeout(ok,250));
+  }
+  assert.equal(actualHash,expectedHash,'updated worker must actually control the page');
   assert.equal(await controllerHash(),expectedHash);
   console.log('PASS real old-to-new Service Worker activation, verified controller build hash');
   const native=await page.evaluate(()=>{
