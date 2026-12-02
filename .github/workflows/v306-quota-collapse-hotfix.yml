@@ -1,0 +1,95 @@
+name: v306 emergency quota warning UI
+on:
+  push:
+    branches: ['fix/v306-quota-rescue-collapse']
+permissions:
+  contents: write
+jobs:
+  hotfix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Materialize exact production baseline
+        shell: bash
+        run: |
+          git checkout --detach 2932f0924df5baf3ee3ccb0e5ae312f6f83f23c2
+          python - <<'PY'
+          import hashlib
+          from pathlib import Path
+          p=Path('index.html')
+          s=p.read_bytes()
+          old='56bb211db43bdf1cee1723f90e59707229729e151c72fb54f95947b7c58efca9'
+          assert hashlib.sha256(s).hexdigest()==old
+          anchor=b' host.append(message,button,note,archive);document.body.appendChild(host);'
+          patch=''' // Keep the unresolved warning accessible without covering the lesson.
+           const toggle=document.createElement("button");toggle.type="button";toggle.className="btn";
+           toggle.setAttribute("aria-controls","mk306-quota-rescue-details");
+           toggle.style.cssText="max-width:100%;white-space:normal;margin:0";
+           const details=document.createElement("div");details.id="mk306-quota-rescue-details";
+           details.append(message,button,note,archive);
+           let collapsed=false;
+           const setCollapsed=(value)=>{
+            collapsed=value;
+            details.hidden=value;details.style.display=value?"none":"";
+            toggle.textContent=value?"⚠ Ошибка сохранения — открыть":"Свернуть предупреждение";
+            toggle.setAttribute("aria-expanded",String(!value));
+            host.style.left=value?"auto":"8px";
+            host.style.margin=value?"0":"auto";
+            host.style.maxWidth=value?"min(320px, calc(100vw - 16px))":"760px";
+            host.style.padding=value?"4px":"12px";
+           };
+           toggle.onclick=()=>setCollapsed(!collapsed);
+           mk306RescueClickTargets.add(toggle);
+           host.append(toggle,details);setCollapsed(false);document.body.appendChild(host);'''
+          assert s.count(anchor)==1
+          new=s.replace(anchor,patch.encode(),1)
+          p.write_bytes(new)
+          digest=hashlib.sha256(new).hexdigest()
+          assert digest=='7201badeca19eb02b706a6191ad8573e8901d463f8717d8d66628003384ba03b',digest
+          sw=Path('sw.js')
+          w=sw.read_bytes()
+          assert w.count(old.encode())==1
+          sw.write_bytes(w.replace(old.encode(),digest.encode(),1))
+          print('Pinned HTML SHA256',digest)
+          PY
+      - name: Regression of actual warning handler
+        shell: bash
+        run: |
+          node --check sw.js
+          node <<'JS'
+          const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+          const html=fs.readFileSync('index.html','utf8');
+          const code=html.slice(html.indexOf('function mk306ShowQuotaRescue(){'),html.indexOf('function reportStorageError('));
+          function elem(tag){return {tag,children:[],style:{},attrs:{},setAttribute(k,v){this.attrs[k]=v},append(...nodes){this.children.push(...nodes)},appendChild(n){this.children.push(n)}}}
+          const body=elem('body'), clickTargets=new WeakSet(), downloads=[];
+          const doc={body,createElement:elem,getElementById:id=>body.children.find(n=>n.id===id)};
+          const ctx={document:doc,mk306RescueClickTargets:clickTargets,mk306QuotaRescueData:()=>({complete:false,unsavedDrafts:[{raw:'synthetic'}],snapshots:[]}),mk306DownloadRescue:(data,name)=>downloads.push({data,name}),mk306ReadArchiveRescueEvidence:async()=>({status:'captured_readonly',rows:[]})};
+          vm.createContext(ctx);vm.runInContext(code,ctx);
+          (async()=>{
+            ctx.mk306ShowQuotaRescue();const host=body.children[0],[toggle,details]=host.children,[message,download,note,archive]=details.children;
+            assert.equal(toggle.attrs['aria-expanded'],'true');assert.equal(details.hidden,false);assert.ok(message.textContent.includes('Хранилище переполнено'));
+            toggle.onclick();assert.equal(details.hidden,true);assert.equal(details.style.display,'none');assert.equal(toggle.attrs['aria-expanded'],'false');assert.ok(toggle.textContent.includes('Ошибка сохранения'));
+            ctx.mk306ShowQuotaRescue();assert.equal(body.children.length,1);assert.equal(details.hidden,true);
+            toggle.onclick();assert.equal(details.hidden,false);assert.equal(details.style.display,'');assert.equal(toggle.attrs['aria-expanded'],'true');
+            assert.ok(clickTargets.has(toggle)&&clickTargets.has(download)&&clickTargets.has(archive));
+            download.onclick();assert.equal(downloads[0].data.unsavedDrafts[0].raw,'synthetic');
+            await archive.onclick();toggle.onclick();toggle.onclick();await archive.onclick();assert.equal(downloads[1].data.archiveEvidence.status,'captured_readonly');
+            console.log('PASS: collapse, reopen, repeated error, explicit export, archive export, click guard');
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+      - name: Commit only two production files and publish fast-forward
+        shell: bash
+        run: |
+          git diff --check
+          test "$(git diff --name-only | sort | tr '\n' ' ')" = "index.html sw.js "
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add index.html sw.js
+          git commit -m 'fix(v306): collapse quota rescue warning without dropping unsaved data'
+          git push origin HEAD:refs/heads/fix/v306-quota-collapse-release
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "2932f0924df5baf3ee3ccb0e5ae312f6f83f23c2"
+          git push origin HEAD:refs/heads/main
+          echo "Published commit $(git rev-parse HEAD)"
