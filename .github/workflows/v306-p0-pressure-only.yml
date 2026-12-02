@@ -1,0 +1,323 @@
+name: v306 P0 pressure-only final gate
+on:
+  push:
+    branches: ['fix/v306-quota-p0-capacity']
+    paths: ['.github/workflows/v306-p0-pressure-only.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native-restart, native-drafts, isolation, drafts, economy, legacy]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Materialize exact pressure-only runtime
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p=Path("index.html")
+          raw=p.read_bytes()
+          old_hash="89b0dc05ec536b9e8d3b19880cb37da6e09d2ceb04f94d121fe8979cd2fbe13a"
+          assert hashlib.sha256(raw).hexdigest()==old_hash
+          s=raw.decode("utf-8")
+          def replace(old,new):
+           global s
+           assert s.count(old)==1,(old[:150],s.count(old))
+           s=s.replace(old,new,1)
+          # Restore the normal compatibility window. Evict only on actual quota pressure.
+          replace("const MK306_COMPAT_HISTORY_CHARS=65536;","const MK306_COMPAT_HISTORY_CHARS=1024*1024;")
+          replace("doc.history.length>2||JSON.stringify(doc.history).length>limit","doc.history.length>16||JSON.stringify(doc.history).length>limit")
+          replace(" mk306ReclaimCompatibilityLocked(MK306_COMPAT_HISTORY_CHARS);\n let remote=mk305ReconcileLegacy();"," let remote=mk305ReconcileLegacy();")
+          replace('''if(navigator.locks?.request&&!mkV877CorruptProfiles){
+           navigator.locks.request(MK305_PROFILE_LOCK,()=>mk306ReclaimCompatibilityLocked(MK306_COMPAT_HISTORY_CHARS))
+           .catch(error=>reportStorageError(error,false));
+          }
+          window.addEventListener('storage',e=>{if(e.key?.startsWith(MK305_LEGACY_QUARANTINE))mk305ShowLegacyRescue()});''',
+          '''window.addEventListener('storage',e=>{if(e.key?.startsWith(MK305_LEGACY_QUARANTINE))mk305ShowLegacyRescue()});''')
+          # Retry once even if another lock has already freed the history; never loop.
+          replace("function mk872PersistDraft(){","function mk872PersistDraft(quotaRetry=false){")
+          replace("      if(navigator.locks?.request&&!mkV877CorruptProfiles){\n       navigator.locks.request(MK305_PROFILE_LOCK,()=>{","      if(quotaRetry!==true&&navigator.locks?.request&&!mkV877CorruptProfiles){\n       navigator.locks.request(MK305_PROFILE_LOCK,()=>{")
+          replace("        if(mk306ReclaimCompatibilityLocked())mk872PersistDraft();","        mk306ReclaimCompatibilityLocked();mk872PersistDraft(true);")
+          p.write_bytes(s.encode("utf-8"))
+          digest=hashlib.sha256(p.read_bytes()).hexdigest()
+          sw=Path("sw.js")
+          v=sw.read_bytes()
+          assert v.count(old_hash.encode())==1
+          sw.write_bytes(v.replace(old_hash.encode(),digest.encode(),1))
+          print("P0_PRESSURE_ONLY_HTML_SHA256",digest)
+          
+          PY
+          python3 audits/g7_stage12_sync_pwa.py --check
+          git diff --check
+          npm ci
+          npm install --no-save --no-package-lock playwright@1.56.1
+      - name: Native quota and persistent Chromium restart
+        if: matrix.suite == 'native-restart'
+        run: |
+          cat > .v306-p0-test.cjs <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const fs=require('node:fs/promises');
+          const os=require('node:os');
+          const path=require('node:path');
+          (async()=>{
+           const dir=await fs.mkdtemp(path.join(os.tmpdir(),'mk306-p0-'));
+           let ctx;
+           try{
+            ctx=await chromium.launchPersistentContext(dir,{headless:true,serviceWorkers:'block'});
+            let p=ctx.pages()[0]||await ctx.newPage();
+            await p.goto('http://127.0.0.1:8765/');
+            await p.waitForFunction(()=>typeof mk305FlushWrites==='function'&&typeof mk854HistoryReady!=='undefined'&&mk854HistoryReady);
+            const fixture=await p.evaluate(async()=>{
+             await mk305FlushWrites();
+             state.coins=777;state.xp=123;save();if(!await mk305FlushWrites())throw Error('fixture save');
+             return navigator.locks.request(MK305_PROFILE_LOCK,()=>{
+              const doc=mk305ReadAuthority();
+              const current=JSON.stringify(doc.profiles),consumed=JSON.stringify(doc.consumed);
+              const mirror=localStorage.getItem('mq4_profiles');
+              const old={revision:'synthetic-old',profiles:JSON.parse(current)};
+              old.profiles[Object.keys(old.profiles)[0]].testPadding='h'.repeat(256*1024);
+              doc.history=[old];
+              localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));
+              localStorage.setItem('test-unrelated','keep');
+              const filler='__native_p0_capacity';
+              localStorage.setItem(filler,'');
+              let lo=0,hi=16*1024*1024;
+              while(lo<hi){const mid=Math.ceil((lo+hi)/2);try{localStorage.setItem(filler,'x'.repeat(mid));lo=mid}catch(e){if(e.name!=='QuotaExceededError')throw e;hi=mid-1}}
+              let quota=false;try{localStorage.setItem(filler,'x'.repeat(lo+1))}catch(e){if(e.name!=='QuotaExceededError')throw e;quota=true}
+              if(!quota)throw Error('native quota was not reached');
+              return {current,consumed,mirror,filler,name:currentProfile,id:state.profileId,revision:doc.revision};
+             });
+            });
+            const result=await p.evaluate(async f=>{
+             state.coins+=23;save();const ok=await mk305FlushWrites();
+             const doc=mk305ReadAuthority();
+             return {ok,profile:doc.profiles[f.name],history:doc.history.length,others:JSON.stringify(doc.consumed),unrelated:localStorage.getItem('test-unrelated'),mirror:localStorage.getItem('mq4_profiles')===mk305LegacyProjection(doc),pending:mk305PendingEvents().length};
+            },fixture);
+            assert.equal(result.ok,true);assert.equal(result.profile.coins,JSON.parse(fixture.current)[fixture.name].coins+23);assert.equal(result.profile.xp,JSON.parse(fixture.current)[fixture.name].xp);
+            assert.equal(result.profile.profileId,fixture.id);assert.equal(result.unrelated,'keep');assert.equal(result.mirror,true);assert.equal(result.pending,0);assert.equal(result.others,fixture.consumed);
+            const original=JSON.parse(fixture.current)[fixture.name];for(const k of ['inventory','equipped','courseProgress','questionHistory','attemptHistory','shopStats','acquisitionMetadata'])assert.deepEqual(result.profile[k],original[k],k);
+            console.log('NATIVE_QUOTA_PENDING_RETRY_PASS');
+            await p.evaluate(f=>localStorage.removeItem(f),fixture.filler);
+            await ctx.close();ctx=null;
+            ctx=await chromium.launchPersistentContext(dir,{headless:true,serviceWorkers:'block'});
+            p=ctx.pages()[0]||await ctx.newPage();await p.goto('http://127.0.0.1:8765/');
+            await p.waitForFunction(()=>typeof mk305ReadAuthority==='function'&&typeof mk854HistoryReady!=='undefined'&&mk854HistoryReady);
+            const restart=await p.evaluate(async f=>{await mk305FlushWrites();const d=mk305ReadAuthority();return {coins:d.profiles[f.name].coins,xp:d.profiles[f.name].xp,id:d.profiles[f.name].profileId,unrelated:localStorage.getItem('test-unrelated'),pending:mk305PendingEvents().length}},fixture);
+            assert.deepEqual(restart,{coins:result.profile.coins,xp:result.profile.xp,id:fixture.id,unrelated:'keep',pending:0});
+            console.log('PERSISTENT_BROWSER_RESTART_PASS');
+            const divergent=await p.evaluate(async()=>{
+             await mk305FlushWrites();
+             return navigator.locks.request(MK305_PROFILE_LOCK,()=>{
+              const doc=mk305ReadAuthority(),original=localStorage.getItem('mq4_profiles');
+              doc.history=[{revision:'synthetic-divergent',profiles:doc.profiles}];
+              localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));
+              const raw=localStorage.getItem(MK305_AUTHORITY_KEY);
+              localStorage.setItem('mq4_profiles',original+' ');
+              const changed=mk306ReclaimCompatibilityLocked();
+              const untouched=raw===localStorage.getItem(MK305_AUTHORITY_KEY);
+              localStorage.setItem('mq4_profiles',original);
+              return {changed,untouched};
+             });
+            });
+            assert.deepEqual(divergent,{changed:false,untouched:true});console.log('DIVERGENT_MIRROR_FAIL_CLOSED_PASS');
+           }finally{if(ctx)await ctx.close();await fs.rm(dir,{recursive:true,force:true})}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          
+          JS
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/mk306-p0-http.log 2>&1 &
+          node .v306-p0-test.cjs
+      - name: Native draft retry, hard full, supersession
+        if: matrix.suite == 'native-drafts'
+        run: |
+          cat > audits/v306_p0_capacity_native.cjs <<'JS'
+          'use strict';
+          const assert=require('node:assert/strict');
+          const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
+          async function fresh(browser,url,run){
+           const ctx=await browser.newContext({serviceWorkers:'block',acceptDownloads:true});
+           try{
+            const p=await ctx.newPage();await p.goto(url,{waitUntil:'domcontentloaded'});
+            await p.waitForFunction(()=>typeof mk306ReclaimCompatibilityLocked==='function'&&mk854HistoryReady);
+            await p.evaluate(async()=>{state.coins=777;state.xp=123;save();if(!await mk305FlushWrites())throw Error('fixture save');});
+            await run(p,ctx);
+           }finally{await ctx.close()}
+          }
+          async function fill(p,history){
+           return p.evaluate(async history=>{
+            await mk305FlushWrites();
+            return navigator.locks.request(MK305_PROFILE_LOCK,()=>{
+             const doc=mk305ReadAuthority();
+             if(localStorage.getItem('mq4_profiles')!==mk305LegacyProjection(doc))throw Error('fixture mirror mismatch');
+             doc.history=[];
+             if(history){
+              const snapshot={revision:'synthetic-'+crypto.randomUUID(),profiles:structuredClone(doc.profiles)};
+              snapshot.profiles[Object.keys(snapshot.profiles)[0]].__compatPadding='x'.repeat(256*1024);
+              doc.history.push(snapshot);
+             }
+             localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));
+             const key='__mk306_capacity_native_test';localStorage.setItem(key,'');
+             let lo=0,hi=16*1024*1024;
+             while(lo<hi){const mid=Math.ceil((lo+hi)/2);try{localStorage.setItem(key,'x'.repeat(mid));lo=mid}catch(e){if(e.name!=='QuotaExceededError')throw e;hi=mid-1}}
+             let native=false;try{localStorage.setItem(key,'x'.repeat(lo+1))}catch(e){if(e.name!=='QuotaExceededError')throw e;native=true}
+             if(!native)throw Error('native limit not reached');
+             return {key,authority:localStorage.getItem(MK305_AUTHORITY_KEY),projection:localStorage.getItem('mq4_profiles'),name:currentProfile,coins:doc.profiles[currentProfile].coins};
+            });
+           },history);
+          }
+          withMatkvestBrowser(async(browser,url)=>{
+           await fresh(browser,url,async p=>{
+            await p.evaluate(()=>{openGrade(5);startG5QuizStage('frac_to_mixed',0)});
+            await p.locator('#quizFracNum').fill('007');
+            await p.waitForFunction(()=>mk872ReadDraft()?.view?.fields?.some(f=>f.key==='quizFracNum'&&f.value==='007'));
+            const baseline=await p.evaluate(async()=>{await mk305FlushWrites();return {key:mk872DraftKey(),raw:localStorage.getItem(mk872DraftKey()),id:mk872ReadDraft().attemptId}});
+            const f=await fill(p,true);
+            const x=await p.evaluate(b=>{
+             const value='123456789'.repeat(100);
+             document.getElementById('quizFracNum').value=value;
+             const ok=mk872PersistDraft();
+             return {ok,value,old:localStorage.getItem(b.key),rescue:mk306FailedDrafts.size};
+            },baseline);
+            assert.equal(x.ok,false);assert.equal(x.old,baseline.raw);assert(x.rescue>0);
+            await p.waitForFunction(({id,value})=>mk872ReadDraft()?.attemptId===id&&mk872ReadDraft()?.view?.fields?.some(f=>f.key==='quizFracNum'&&f.value===value)&&mk306FailedDrafts.size===0,{id:baseline.id,value:x.value});
+            const after=await p.evaluate(b=>({draft:mk872ReadDraft(),profile:JSON.stringify(mk305ReadAuthority().profiles),consumed:JSON.stringify(mk305ReadAuthority().consumed),history:mk305ReadAuthority().history.length}),baseline);
+            const before=JSON.parse(f.authority);
+            assert.equal(after.draft.attemptId,baseline.id);assert.equal(after.profile,JSON.stringify(before.profiles));assert.equal(after.consumed,JSON.stringify(before.consumed));assert.equal(after.history,0);
+            await p.evaluate(k=>localStorage.removeItem(k),f.key);
+            await p.reload({waitUntil:'domcontentloaded'});
+            await p.waitForFunction(({id,value})=>mk872ReadDraft()?.attemptId===id&&mk872ReadDraft()?.view?.fields?.some(f=>f.key==='quizFracNum'&&f.value===value),{id:baseline.id,value:x.value});
+            console.log('NATIVE_DRAFT_AUTORETRY_AND_RELOAD_PASS');
+           });
+           await fresh(browser,url,async p=>{
+            const f=await fill(p,false);
+            const fail=await p.evaluate(async()=>{
+             state.coins+=11;save();const ok=await mk305FlushWrites();
+             return {ok,authority:localStorage.getItem(MK305_AUTHORITY_KEY),projection:localStorage.getItem('mq4_profiles'),pending:mk305PendingEvents().length,rescue:mk306QuotaRescueData().volatileState.coins};
+            });
+            assert.equal(fail.ok,false);assert.equal(fail.authority,f.authority);assert.equal(fail.projection,f.projection);assert.equal(fail.pending,0);assert.equal(fail.rescue,f.coins+11);
+            const retry=await p.evaluate(async f=>{localStorage.removeItem(f.key);save();const ok=await mk305FlushWrites();return {ok,coins:mk305ReadAuthority().profiles[f.name].coins,pending:mk305PendingEvents().length}},f);
+            assert.deepEqual(retry,{ok:true,coins:f.coins+11,pending:0});
+            console.log('FULL_NO_DISPOSABLE_HISTORY_FAIL_CLOSED_AND_RETRY_PASS');
+           });
+           await fresh(browser,url,async p=>{
+            const f=await fill(p,true);
+            const result=await p.evaluate(async f=>{
+             let release,entered;
+             const hold=new Promise(r=>release=r),ready=new Promise(r=>entered=r);
+             const lock=navigator.locks.request(MK305_PROFILE_LOCK,async()=>{entered();await hold});
+             await ready;
+             state.coins+=3;save();const first=mk305FlushWrites();
+             state.coins+=5;save();const second=mk305FlushWrites();
+             release();await lock;
+             const outcomes=await Promise.all([first,second]);
+             return {outcomes,coins:mk305ReadAuthority().profiles[f.name].coins,pending:mk305PendingEvents().length};
+            },f);
+            assert.deepEqual(result,{outcomes:[false,true],coins:f.coins+8,pending:0});
+            await p.evaluate(k=>localStorage.removeItem(k),f.key);
+            await p.reload({waitUntil:'domcontentloaded'});
+            assert.equal(await p.evaluate(f=>mk305ReadAuthority().profiles[f.name].coins,f),f.coins+8);
+            console.log('SUPERSEDED_DEFERRED_SAVE_EXACTLY_ONCE_PASS');
+           });
+          }).catch(e=>{console.error(e);process.exitCode=1});
+          
+          JS
+          node audits/v306_p0_capacity_native.cjs
+      - name: Existing profile isolation
+        if: matrix.suite == 'isolation'
+        run: node audits/stage25_profile_isolation_browser.cjs
+      - name: Existing draft and offline restart
+        if: matrix.suite == 'drafts'
+        run: node audits/stage22_answer_drafts_browser.cjs
+      - name: Existing economy including actual historical writer
+        if: matrix.suite == 'economy'
+        run: node audits/v305_serialization_hardening_browser.cjs
+      - name: Legacy quota exact protected state and history suffix
+        if: matrix.suite == 'legacy'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          original = Path("audits/stage26_quota_legacy_browser.cjs").read_text()
+          anchor = "   assert.equal(quota.authorityAfter,quota.authorityBefore,'Quota failure overwrote protected authority');"
+          assert original.count(anchor) == 1
+          new = """   const beforeAuthority=JSON.parse(quota.authorityBefore),afterAuthority=JSON.parse(quota.authorityAfter);
+             const {history:beforeHistory,...beforeProtected}=beforeAuthority;
+             const {history:afterHistory,...afterProtected}=afterAuthority;
+             assert.deepEqual(afterProtected,beforeProtected,'Quota failure changed current authority, revision, receipt or other protected field');
+             assert(afterHistory.length<=beforeHistory.length,'Quota failure added history');
+             assert.deepEqual(afterHistory,beforeHistory.slice(beforeHistory.length-afterHistory.length),'Quota failure changed checkpoint contents instead of dropping oldest copies');
+             console.log('EXACT_CURRENT_AUTHORITY_AND_HISTORY_SUFFIX_PASS',width,beforeHistory.length,afterHistory.length);"""
+          Path("audits/v306_p0_legacy_capacity_browser.cjs").write_text(original.replace(anchor,new))
+          PY
+          node audits/v306_p0_legacy_capacity_browser.cjs
+  commit-candidate:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reproduce identical tested patch
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p=Path("index.html")
+          raw=p.read_bytes()
+          old_hash="89b0dc05ec536b9e8d3b19880cb37da6e09d2ceb04f94d121fe8979cd2fbe13a"
+          assert hashlib.sha256(raw).hexdigest()==old_hash
+          s=raw.decode("utf-8")
+          def replace(old,new):
+           global s
+           assert s.count(old)==1,(old[:150],s.count(old))
+           s=s.replace(old,new,1)
+          # Restore the normal compatibility window. Evict only on actual quota pressure.
+          replace("const MK306_COMPAT_HISTORY_CHARS=65536;","const MK306_COMPAT_HISTORY_CHARS=1024*1024;")
+          replace("doc.history.length>2||JSON.stringify(doc.history).length>limit","doc.history.length>16||JSON.stringify(doc.history).length>limit")
+          replace(" mk306ReclaimCompatibilityLocked(MK306_COMPAT_HISTORY_CHARS);\n let remote=mk305ReconcileLegacy();"," let remote=mk305ReconcileLegacy();")
+          replace('''if(navigator.locks?.request&&!mkV877CorruptProfiles){
+           navigator.locks.request(MK305_PROFILE_LOCK,()=>mk306ReclaimCompatibilityLocked(MK306_COMPAT_HISTORY_CHARS))
+           .catch(error=>reportStorageError(error,false));
+          }
+          window.addEventListener('storage',e=>{if(e.key?.startsWith(MK305_LEGACY_QUARANTINE))mk305ShowLegacyRescue()});''',
+          '''window.addEventListener('storage',e=>{if(e.key?.startsWith(MK305_LEGACY_QUARANTINE))mk305ShowLegacyRescue()});''')
+          # Retry once even if another lock has already freed the history; never loop.
+          replace("function mk872PersistDraft(){","function mk872PersistDraft(quotaRetry=false){")
+          replace("      if(navigator.locks?.request&&!mkV877CorruptProfiles){\n       navigator.locks.request(MK305_PROFILE_LOCK,()=>{","      if(quotaRetry!==true&&navigator.locks?.request&&!mkV877CorruptProfiles){\n       navigator.locks.request(MK305_PROFILE_LOCK,()=>{")
+          replace("        if(mk306ReclaimCompatibilityLocked())mk872PersistDraft();","        mk306ReclaimCompatibilityLocked();mk872PersistDraft(true);")
+          p.write_bytes(s.encode("utf-8"))
+          digest=hashlib.sha256(p.read_bytes()).hexdigest()
+          sw=Path("sw.js")
+          v=sw.read_bytes()
+          assert v.count(old_hash.encode())==1
+          sw.write_bytes(v.replace(old_hash.encode(),digest.encode(),1))
+          print("P0_PRESSURE_ONLY_HTML_SHA256",digest)
+          
+          PY
+          python3 audits/g7_stage12_sync_pwa.py --check
+          git diff --check
+      - name: Upload verified pressure-only runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: v306-p0-pressure-only-tested
+          path: |
+            index.html
+            sw.js
+          if-no-files-found: error
+      - name: Commit only verified runtime in isolated branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html sw.js
+          git commit -m "fix(v306): retain normal legacy compatibility and reclaim only under quota pressure"
+          git push origin HEAD:refs/heads/fix/v306-quota-p0-capacity
