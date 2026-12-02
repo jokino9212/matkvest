@@ -16,6 +16,11 @@ marker='\n const html='
 assert outer.count(marker)==1
 start=outer.index(marker)+len(marker)
 s,n=json.JSONDecoder().raw_decode(outer[start:])
+# Claiming the same completed quest in stale tabs must consult the fresh
+# protected profile, not the two stale in-memory boards. The existing reward
+# calculation is retained; only entry point and acknowledgement are changed.
+s=once(s,'function claimQuest(instanceId){','function claimQuest(instanceId){return mk305WithProfileTransaction(()=>mk306ClaimQuestLocked(instanceId))}\nfunction mk306ClaimQuestLocked(instanceId){')
+s=once(s,'save();rewardPop(\x60🎁 Квест выполнен: +\x24{coins} 🪙\x24{xp?\x60 • +\x24{xp} XP\x60:""}\x60);openQuests();','save();rewardPop(\x60🎁 Квест выполнен: +\x24{coins} 🪙\x24{xp?\x60 • +\x24{xp} XP\x60:""}\x60);if(!mk306Runtime.defer(()=>openQuests()))openQuests();return {instanceId,coins,xp};')
 s,count=re.subn(r'\?v=30603(?=["\'])','?v=30604',s)
 assert count>=19
 token=json.dumps(s,ensure_ascii=False).replace('<',r'\u003c').replace('\u2028',r'\u2028').replace('\u2029',r'\u2029')

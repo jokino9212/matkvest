@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [race, stale, exhaustion, avatar, types, presentation]
+        group: [race, stale, exhaustion, avatar, types, presentation, quest]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,6 +26,7 @@ jobs:
         run: |
           case "${{ matrix.group }}" in
             types) node audits/v306_stage3_chest_types_browser.cjs ;;
+            quest) node audits/v306_stage3_quest_browser.cjs ;;
             presentation) node audits/v306_stage3_presentation_browser.cjs ;;
             *) node audits/v306_stage3_economy_browser.cjs "${{ matrix.group }}" ;;
           esac
