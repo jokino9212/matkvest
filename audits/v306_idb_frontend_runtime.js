@@ -5,7 +5,7 @@ const native=root.localStorage, api=root.mk306IdbMigration;
 const relevant=k=>k==="mq4"||k.startsWith("mq4_")||k.startsWith("mk872_learning_draft_v1_")||k==="mk_v877_corrupt_profiles_rescue"||k==="mq5_full"||k==="mq_dev_mode_enabled_870";
 let committed=new Map(), active=null, pending=0, critical=0, fatal=null, tail=Promise.resolve(), ready=false;
 const overlays=new Map(), failedOperations=[];
-let stagedBatch=null;
+let stagedBatch=null, presentationFailure=null;
 const fromView=view=>new Map(Object.keys(view).map(k=>[k,view.getItem(k)]));
 const nativeRows=()=>Object.keys(native).sort().map(key=>({key,raw:native.getItem(key)}));
 function renderFatal(){
@@ -13,12 +13,12 @@ function renderFatal(){
  document.body.inert=false;
  const panel=document.createElement("section");panel.id="mk306-idb-failure";panel.setAttribute("role","alertdialog");
  panel.style.cssText="position:fixed;inset:0;z-index:2147483647;background:#fff8ee;color:#642b18;display:grid;place-content:center;padding:24px;font:16px/1.5 system-ui";
- const text=document.createElement("p");text.textContent="Не удалось подтвердить сохранение IndexedDB. Исходные данные не удалены. Не закрывайте страницу и скачайте аварийную копию.";
+ const text=document.createElement("p");text.textContent=presentationFailure?"Данные сохранены, но не удалось показать результат операции. Не повторяйте операцию. Скачайте копию и перезапустите приложение.":"Не удалось подтвердить сохранение IndexedDB. Исходные данные не удалены. Не закрывайте страницу и скачайте аварийную копию.";
  const detail=document.createElement("p");detail.textContent=String(fatal.message||fatal);
  const download=document.createElement("button");download.textContent="Скачать аварийную копию";
  download.onclick=()=>{
   let app=null;try{if(typeof mk306QuotaRescueData==="function")app=mk306QuotaRescueData()}catch(_){}
-  const data={format:"matkvest_idb_integration_rescue_v1",automaticImport:false,native:nativeRows(),lastVerified:[...committed],queued:[...overlays].map(([key,o])=>({key,raw:o.raw})),failedOperations,app};
+  const data={format:"matkvest_idb_integration_rescue_v1",automaticImport:false,native:nativeRows(),lastVerified:[...committed],queued:[...overlays].map(([key,o])=>({key,raw:o.raw})),failedOperations,presentationFailure,app};
   const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:"application/json"})),a=document.createElement("a");
   a.href=url;a.download="MatKvest-IDB-rescue.json";panel.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
  };
@@ -46,7 +46,15 @@ function run(fn){
   },native);
   if(!receipt.committed||!next)throw Error("UNCONFIRMED_PROFILE_WRITE");
   committed=next;
-  for(const action of after){try{action()}catch(e){console.error("MatKvest: post-commit presentation",e)}}
+  for(const action of after){
+   try{action()}catch(e){
+    // Commit is already confirmed. Preserve the receipt and block further
+    // debits in this tab, instead of treating a missing reveal as a retry.
+    presentationFailure={revision:receipt.revision,hash:receipt.hash,message:String(e?.message||e)};
+    fail(Error("COMMITTED_PRESENTATION_FAILED: "+presentationFailure.message));
+    break;
+   }
+  }
   return receipt.result;
  });
  tail=task.catch(fail).finally(()=>{pending--;settle()});
@@ -134,6 +142,7 @@ root.mk306Runtime=Object.freeze({
  original:nativeRows,
  readVerifiedLive:()=>api.readLive(native),
  markAppReady:()=>{ready=true;renderFatal()},
- get ready(){return ready},get pending(){return pending},get failed(){return !!fatal}
+ get ready(){return ready},get pending(){return pending},get failed(){return !!fatal},
+ get presentationFailure(){return presentationFailure?{...presentationFailure}:null}
 });
 })(globalThis);
