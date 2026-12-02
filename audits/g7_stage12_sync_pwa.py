@@ -25,11 +25,23 @@ updated,count=re.subn(pattern,f'const APP_BUILD_HASH = "{expected}";',source)
 if count!=1:
     raise SystemExit("ERROR: missing or duplicate PWA fingerprint")
 if 'const SCRIPT_HASHES = ' in source:
-    scripts = re.findall(rb'<script src="((?:g5-[\w-]+|g[123478]-textbook)\.js)\?v=(\d+)"></script>', html)
+    # The v306 IndexedDB bootstrap embeds the original parser-order document as a JSON string.
+    # Fingerprint the actual outer bytes, but enumerate scripts from the decoded document.
+    script_html = html
+    if b"const html=" in html and b"mk306Runtime.boot(drain)" in html:
+        outer = html.decode("utf-8")
+        marker = "const html="
+        if outer.count(marker) != 1:
+            raise SystemExit("ERROR: ambiguous IndexedDB bootstrap document")
+        inner, end = json.JSONDecoder().raw_decode(outer.split(marker, 1)[1])
+        if not isinstance(inner, str) or not inner.lower().startswith("<!doctype html"):
+            raise SystemExit("ERROR: invalid IndexedDB bootstrap document")
+        script_html = inner.encode("utf-8")
+    scripts = re.findall(rb'<script src="((?:g5-[\w-]+|g[123478]-textbook)\.js)\?v=(\d+)"></script>', script_html)
     if sum(name.startswith(b"g5-") for name, _ in scripts) != 19 or len({name for name, _ in scripts}) != len(scripts):
         raise SystemExit("ERROR: expected 19 Grade 5 scripts and distinct versioned textbook scripts")
-    knowledge_map = re.findall(rb'const knowledgeMapUrl = "\./(assets/ui/knowledge-map\.js)\?v=(\d+)";', html)
-    if b'const knowledgeMapUrl' in html and len(knowledge_map) != 1:
+    knowledge_map = re.findall(rb'const knowledgeMapUrl = "\./(assets/ui/knowledge-map\.js)\?v=(\d+)";', script_html)
+    if b'const knowledgeMapUrl' in script_html and len(knowledge_map) != 1:
         raise SystemExit("ERROR: expected one versioned knowledge map module")
     scripts.extend(knowledge_map)
     version = cache_name.rsplit('v', 1)[-1].encode()
