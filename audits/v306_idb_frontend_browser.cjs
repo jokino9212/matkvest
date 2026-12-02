@@ -4,7 +4,7 @@ const {chromium}=require('playwright');
 const {createHash}=require('node:crypto'),{execFileSync}=require('node:child_process');
 (async()=>{
  const root=process.cwd(), types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.webp':'image/webp','.css':'text/css'};
- const legacy=Object.fromEntries(['index.html','sw.js'].map(file=>[file,execFileSync('git',['show','0f26a4911b1632a9f15ef2e84aacf2078dcb2948:'+file],{maxBuffer:24*1024*1024})]));
+ const legacy=Object.fromEntries(['index.html','sw.js'].map(file=>[file,execFileSync('git',['show',(process.env.MATKVEST_LEGACY_REF||'0f26a4911b1632a9f15ef2e84aacf2078dcb2948')+':'+file],{maxBuffer:24*1024*1024})]));
  const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
  const expectedHash=sha(fs.readFileSync(path.join(root,'index.html'))),oldHash=sha(legacy['index.html']);
  assert.notEqual(expectedHash,oldHash,'CI must test materialized frontend against old worker');

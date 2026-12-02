@@ -1,0 +1,38 @@
+name: v306 loading screen and startup
+on:
+  push:
+    branches: [fix/v306-loading-screen]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.56.1-noble
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: python3 audits/v306_loading_patch.py
+      - run: python3 audits/g7_stage12_sync_pwa.py --check
+      - run: node audits/v306_loading_browser.cjs
+      - run: node audits/v306_idb_frontend_browser.cjs
+        env:
+          MATKVEST_LEGACY_REF: c6afabede77d01a1935c3377deec246f728b59e8
+      - run: node audits/stage28_offline_pwa_browser.cjs
+      - name: Materialize verified frontend
+        if: github.ref == 'refs/heads/fix/v306-loading-screen' && github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git add -- index.html sw.js
+          test "$(git diff --cached --name-only)" = "$(printf 'index.html\nsw.js')"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Materialize verified v306 loading screen"
+          git push origin HEAD:refs/heads/fix/v306-loading-screen
+          git rev-parse HEAD

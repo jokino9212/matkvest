@@ -96,10 +96,10 @@ function installGuards(){
  root.addEventListener("storage",e=>{if(e.storageArea===native&&(e.key===null||relevant(e.key)))fail(Error("LEGACY_SOURCE_CHANGED"))});
 }
 async function boot(drain){
- const row=await api.activate(native);
+ // Verify the source and recover durable v305 events in one locked transaction.
+ const row=await api.activateAndDrain(native,view=>{if(view.getItem("mq4_profiles")!==null||view.getItem("mq4_v305_authority")!==null)drain(view)});
+ if(!row.committed)throw Error("UNCONFIRMED_PROFILE_WRITE");
  committed=new Map(row.rows.map(r=>[r.key,r.raw]));
- // Recover durable v305 events before any normalizer or renderer reads the profiles.
- await run(view=>{if(view.getItem("mq4_profiles")!==null||view.getItem("mq4_v305_authority")!==null)drain(view)});
  Object.defineProperty(root,"localStorage",{configurable:true,get:()=>facade});
 }
 root.mk306Runtime=Object.freeze({

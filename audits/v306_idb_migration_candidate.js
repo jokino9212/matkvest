@@ -120,8 +120,7 @@ function locked(fn){
  if(!navigator.locks?.request)throw Error("PROFILE_LOCK_UNAVAILABLE");
  return navigator.locks.request(LOCK,fn);
 }
-async function activate(storage=localStorage){
- return locked(async()=>{
+async function activateLocked(storage){
   const existing=await liveRead();
   if(existing){await assertNativeSource(storage,existing.sourceHash);return existing}
   const rows=capture(storage),sourceHash=await digest(rows),db=await open();
@@ -131,8 +130,8 @@ async function activate(storage=localStorage){
   const next=await liveCAS(null,{format:1,revision:0,sourceHash,hash:sourceHash,rows});
   await assertNativeSource(storage,sourceHash);
   return next;
- });
 }
+async function activate(storage=localStorage){return locked(()=>activateLocked(storage));}
 async function readLive(storage=localStorage){
  return locked(async()=>{
   const row=await liveRead();if(!row)throw Error("LIVE_NOT_ACTIVATED");
@@ -142,22 +141,29 @@ async function readLive(storage=localStorage){
   return row;
  });
 }
-async function mutate(fn,storage=localStorage){
- return locked(async()=>{
-  const before=await liveRead();if(!before)throw Error("LIVE_NOT_ACTIVATED");
-  await assertNativeSource(storage,before.sourceHash);
+async function mutateLocked(before,fn,storage,sourceChecked=false){
+  if(!before)throw Error("LIVE_NOT_ACTIVATED");
+  if(!sourceChecked)await assertNativeSource(storage,before.sourceHash);
   const map=mapOf(before.rows),view=checkedStorage(map);
   const result=fn(view);
   if(result&&typeof result.then==="function")throw Error("ASYNC_MUTATOR_NOT_ALLOWED");
   const rows=rowsOf(map);capture(view);
-  const hash=await digest(rows);
+  const unchanged=rows.length===before.rows.length&&rows.every((row,i)=>row.key===before.rows[i].key&&row.raw===before.rows[i].raw);
+  const hash=unchanged?before.hash:await digest(rows);
   await assertNativeSource(storage,before.sourceHash);
-  if(hash===before.hash)return {result,revision:before.revision,hash,committed:true};
+  if(hash===before.hash)return {result,revision:before.revision,hash,rows:before.rows,committed:true};
   const verified=await liveCAS(before,{format:1,revision:before.revision+1,sourceHash:before.sourceHash,hash,rows});
   await assertNativeSource(storage,before.sourceHash);
-  return {result,revision:verified.revision,hash:verified.hash,committed:true};
+  return {result,revision:verified.revision,hash:verified.hash,rows:verified.rows,committed:true};
+}
+async function mutate(fn,storage=localStorage){return locked(async()=>mutateLocked(await liveRead(),fn,storage));}
+async function activateAndDrain(storage,drain){
+ return locked(async()=>{
+  const before=await activateLocked(storage);
+  // Same lock, already verified snapshot; still check native source before acknowledging.
+  return mutateLocked(before,drain,storage,true);
  });
 }
 
-root.mk306IdbMigration=Object.freeze({stage,readVerified,activate,readLive,mutate});
+root.mk306IdbMigration=Object.freeze({stage,readVerified,activate,readLive,mutate,activateAndDrain});
 })(globalThis);
