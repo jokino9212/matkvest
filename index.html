@@ -9948,6 +9948,23 @@ function mk305QuarantineLegacy(raw){
 function mk306IsQuotaError(error){
  return error?.name==="QuotaExceededError"||error?.name==="NS_ERROR_DOM_QUOTA_REACHED";
 }
+// Only compatibility checkpoints may be reclaimed, under the shared profile lock.
+function mk306ReclaimCompatibilityHistory(){
+ const doc=mk305ReadAuthority();
+ if(!doc||!doc.history.length)return false;
+ const raw=localStorage.getItem("mq4_profiles");
+ if(raw!==null&&raw!==mk305LegacyProjection(doc))return false;
+ doc.history=[];
+ localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));
+ return true;
+}
+function mk306SetWithQuotaReserve(key,value){
+ try{localStorage.setItem(key,value);return false}
+ catch(error){
+  if(!mk306IsQuotaError(error)||!mk306ReclaimCompatibilityHistory())throw error;
+  localStorage.setItem(key,value);return true;
+ }
+}
 function mk306WriteAuthorityWithQuotaFallback(doc){
  for(;;){
   try{localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));return}
@@ -9989,13 +10006,14 @@ function mk305PublishProfiles(next,{consumed=null,reconciledRaw=null,replacement
  const history=replacement?[]:[...old.history,{revision:old.revision,profiles:old.profiles}].slice(-16);
  // The bounded compatibility window never compromises the protected current state.
  // Older or ambiguous legacy snapshots are quarantined instead of guessed.
- while(history.length&&JSON.stringify(history).length>1024*1024)history.shift();
+ while(history.length&&JSON.stringify(history).length>128*1024)history.shift();
  const doc={schema:1,revision:crypto.randomUUID(),profiles:clean,history,
   consumed:nextConsumed};
  const projected=mk305LegacyProjection(doc);
  // Write the compatibility projection first, then commit the authoritative record.
  // If the latter fails, restore only our own projection; never roll back a third-party write.
- localStorage.setItem("mq4_profiles",projected);
+ if(!replacement&&mk306SetWithQuotaReserve("mq4_profiles",projected))doc.history=[];
+ else if(replacement)localStorage.setItem("mq4_profiles",projected);
  try{mk306WriteAuthorityWithQuotaFallback(doc)}
  catch(e){
   if(localStorage.getItem("mq4_profiles")===projected){
@@ -10141,6 +10159,7 @@ function mk305MergeValue(base,local,remote,path){
 const MK305_PENDING_PREFIX="mq4_v305_pending:";
 const MK305_WRITER=globalThis.crypto?.randomUUID?.()||String(Math.random());
 let mk305EventSeq=0,mk305EventTime=0;
+const mk306FailedProfileWrites=new Map();
 function mk305EventSnapshot(base,local,name){
  const b=Object.create(null),l=Object.create(null);
  for(const key of new Set([...Object.keys(base),...Object.keys(local)])){
@@ -10199,12 +10218,20 @@ function mk305DrainWrites(){
   const merged=mk305MergeProfiles(event.base,event.local,remote,event.id);
   // A single canonical write commits both effects and replay markers.
   mk305PublishProfiles(merged);remote=merged;
+  // Commit and replay marker are durable; release the pending record before the mirror.
+  localStorage.removeItem(key);
   try{
    const name=Object.hasOwn(merged,event.name)?event.name:Object.keys(merged)[0];
-   if(name){localStorage.setItem("mq4_current_profile",name);localStorage.setItem("mq4",JSON.stringify(merged[name]))}
-   else{localStorage.removeItem("mq4_current_profile");localStorage.removeItem("mq4")}
+   if(name){
+    localStorage.setItem("mq4_current_profile",name);
+    try{localStorage.setItem("mq4",JSON.stringify(merged[name]))}
+    catch(e){
+     const authority=mk305ReadAuthority();
+     if(!mk306IsQuotaError(e)||!authority||!mk305Same(authority.profiles,merged)||
+        localStorage.getItem("mq4_profiles")!==mk305LegacyProjection(authority))throw e;
+    }
+   }else{localStorage.removeItem("mq4_current_profile");localStorage.removeItem("mq4")}
   }catch(e){try{reportStorageError(e,false)}catch(_){}}
-  localStorage.removeItem(key);
  }
  return remote;
 }
@@ -10214,10 +10241,30 @@ function mk305QueueProtectedWrite(value){
  const event=mk305EventSnapshot(base,local,name);
  // Synchronous durability, even when the lock callback is cancelled by navigation.
  // On quota failure the old baseline remains intact and the caller sees the failure.
- localStorage.setItem(MK305_PENDING_PREFIX+event.id,JSON.stringify(event));
- mk305LocalProfiles=mk305Clone(local);
+ const key=MK305_PENDING_PREFIX+event.id,raw=JSON.stringify(event);
+ let needsReserve=false;
+ try{localStorage.setItem(key,raw)}
+ catch(error){
+  if(!mk306IsQuotaError(error)||!navigator.locks?.request)throw error;
+  needsReserve=true;
+  mk306FailedProfileWrites.set(event.id,event);
+  try{reportStorageError(error,false)}catch(_){}
+ }
+ if(!needsReserve)mk305LocalProfiles=mk305Clone(local);
  if(!navigator.locks?.request){mk305LastWrite=Promise.resolve(true);return mk305LastWrite}
  mk305LastWrite=navigator.locks.request(MK305_PROFILE_LOCK,()=>{
+  if(needsReserve){
+   // A newer full profile snapshot uses the same unsaved baseline; never replay both.
+   if(serial!==mk305WriteSerial)return false;
+   try{mk306SetWithQuotaReserve(key,raw)}
+   catch(error){
+    if(!mk306IsQuotaError(error))throw error;
+    mk305DrainWrites();
+    mk306SetWithQuotaReserve(key,raw);
+   }
+   mk305LocalProfiles=mk305Clone(local);
+   mk306FailedProfileWrites.delete(event.id);
+  }
   const merged=mk305DrainWrites();
   if(serial===mk305WriteSerial&&currentProfile===name&&mk305Same(state,local[name])&&mk305Same(profiles,local)&&merged[name]){
    profiles=mk305Clone(merged);state={...EMPTY_STATE,...mk305Clone(merged[name])};mk305LocalProfiles=mk305Clone(merged);
@@ -11314,7 +11361,7 @@ function mk306QuotaRescueData(){
   }
  }
  return {format:"matkvest_quota_rescue_v1",automaticImport:false,capturedAt:new Date().toISOString(),
-  snapshots,unsavedDrafts:Array.from(mk306FailedDrafts.values()),archiveEvidence:{status:"not_collected"},complete:false,currentProfile,volatileProfiles:mk305Clone(profiles),volatileState:mk305Clone(state),volatileBaseline:mk305Clone(mk305LocalProfiles)};
+  snapshots,unsavedDrafts:Array.from(mk306FailedDrafts.values()),unsavedProfileWrites:Array.from(mk306FailedProfileWrites.values()),archiveEvidence:{status:"not_collected"},complete:false,currentProfile,volatileProfiles:mk305Clone(profiles),volatileState:mk305Clone(state),volatileBaseline:mk305Clone(mk305LocalProfiles)};
 }
 // Only links created by this explicit rescue handler may bypass the lesson exit guard.
 function mk306DownloadRescue(data,filename){
