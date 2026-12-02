@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/v306-stage5-engines.yml
       - audits/v306_stage5_engines_browser.cjs
+      - audits/ux107_pwa_upgrade_v106_v107_browser.cjs
       - audits/v306_stage5_suite.cjs
       - audits/v306_stage5_persistent_browser.cjs
       - audits/matkvest_browser_harness.cjs
@@ -52,5 +53,5 @@ jobs:
             legacy-recovery) for width in 320 390 768; do node audits/v306_stage4_recovery_browser.cjs native "$width" && node audits/v306_stage4_recovery_browser.cjs abort "$width" || exit 1; done ;;
             mobile) node audits/stage27_compact_mobile_browser.cjs ;;
             offline) node audits/stage28_offline_pwa_browser.cjs ;;
-            historical-upgrade) node audits/ux107_pwa_upgrade_v106_v107_browser.cjs ;;
+            historical-upgrade) for attempt in 1 2 3; do echo "Historical upgrade independent run $attempt"; node audits/ux107_pwa_upgrade_v106_v107_browser.cjs || exit 1; done ;;
           esac
