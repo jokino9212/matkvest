@@ -11405,7 +11405,26 @@ function mk306ShowQuotaRescue(){
   finally{archive.disabled=false}
  };
  mk306RescueClickTargets.add(button);mk306RescueClickTargets.add(archive);
- host.append(message,button,note,archive);document.body.appendChild(host);
+ // Keep the unresolved warning accessible without covering the lesson.
+ const toggle=document.createElement("button");toggle.type="button";toggle.className="btn";
+ toggle.setAttribute("aria-controls","mk306-quota-rescue-details");
+ toggle.style.cssText="max-width:100%;white-space:normal;margin:0";
+ const details=document.createElement("div");details.id="mk306-quota-rescue-details";
+ details.append(message,button,note,archive);
+ let collapsed=false;
+ const setCollapsed=(value)=>{
+  collapsed=value;
+  details.hidden=value;details.style.display=value?"none":"";
+  toggle.textContent=value?"⚠ Ошибка сохранения — открыть":"Свернуть предупреждение";
+  toggle.setAttribute("aria-expanded",String(!value));
+  host.style.left=value?"auto":"8px";
+  host.style.margin=value?"0":"auto";
+  host.style.maxWidth=value?"min(320px, calc(100vw - 16px))":"760px";
+  host.style.padding=value?"4px":"12px";
+ };
+ toggle.onclick=()=>setCollapsed(!collapsed);
+ mk306RescueClickTargets.add(toggle);
+ host.append(toggle,details);setCollapsed(false);document.body.appendChild(host);
 }
 function reportStorageError(error,notify=false){
  if(mk306IsQuotaError(error)){try{mk306ShowQuotaRescue()}catch(_){}}
