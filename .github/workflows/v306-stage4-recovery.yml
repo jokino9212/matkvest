@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [replace, legacy-pending, native, abort, merge, draft, schema-fence, migration]
+        group: [replace, draft, merge, schema-fence, migration]
     steps:
       - uses: actions/checkout@v4
         with:

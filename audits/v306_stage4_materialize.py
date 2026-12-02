@@ -113,6 +113,9 @@ s=once(s,'if(pendingImport?.scope==="all"&&pendingImport?.teacherSettings){teach
 # The previous chest wrapper performed a second stale save before replacement.
 # Its protection now lives inside replaceWithPendingImport, using live authority.
 s=region(s,'const MK861_PRE_REPLACE_WITH_PENDING_IMPORT=replaceWithPendingImport;','/* Нормализуем текущие профили один раз;', '')
+# The old v305 lock wrapper is synchronous and must not nest an async restore
+# under runCritical. restoreFull already acquires the same origin-wide lock.
+s=region(s,'// Explicit replacement and store debit must use the same origin-wide lock.','const MK305_BUY_LOCKED=buyShopItem;', '')
 # Older durable pending events have no achievement reward evidence. A
 # duplicate cannot be split reliably: preserve the entire event in quarantine.
 # Apply identical logic at bootstrap and in the in-app drain, before merging.
