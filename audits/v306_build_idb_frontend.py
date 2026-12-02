@@ -96,7 +96,7 @@ bootstrap = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
  }catch(error){mk306Runtime.fail(error)}
 })();
 </script></body></html>"""
-bootstrap = bootstrap.replace("APP_HTML",js_string(source),1).replace("CORE",js_string(core),1)
+bootstrap = bootstrap.replace("CORE",js_string(core),1).replace("APP_HTML",js_string(source),1)
 output=bootstrap.encode("utf-8")
 new_hash=digest(output)
 sw=once(sw,'const APP_BUILD_HASH = "'+old_hash+'";','const APP_BUILD_HASH = "'+new_hash+'";')
