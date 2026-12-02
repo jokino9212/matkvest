@@ -35,24 +35,28 @@ const {chromium}=require('playwright');
   await page.goto(origin+'/index.html',{waitUntil:'domcontentloaded'});await ready();
   let before=await page.evaluate(async()=>{
    const p=JSON.parse((await mk306Runtime.readVerifiedLive()).rows.find(x=>x.key==='mq4_v305_authority').raw).profiles;
-   return {coins:p.A.coins,b:p.B.coins,solved:p.A.solved,original:JSON.stringify(mk306Runtime.original().map(x=>[x.key,x.raw]).sort())};
+   return {coins:p.A.coins,b:p.B.coins,solved:p.A.solved,achievementCoins:ACHIEVEMENTS.filter(a=>p.A.achievementUnlocks?.[a.id]?.rewardGranted).reduce((n,a)=>n+Number(a.reward?.coins||0),0),spent:p.A.shopStats.spent,purchases:p.A.shopStats.purchases,original:JSON.stringify(mk306Runtime.original().map(x=>[x.key,x.raw]).sort())};
   });
-  assert.equal(before.coins,150003);assert.equal(before.b,777);assert.equal(before.solved,7);assert.equal(before.original,native);
+  assert.equal(before.coins,150003+before.achievementCoins,'legacy pending delta plus independently recorded achievement rewards');assert.equal(before.b,777);assert.equal(before.solved,7);assert.equal(before.original,native);
   const item=await page.evaluate(()=>{openShop('stickers');const item=SHOP_CATALOG.stickers.find(x=>!x.rewardOnly&&!isOwned('stickers',x.id)&&x.price>0&&levelFor(state.xp)>=x.level);if(!item)throw Error('No purchasable sticker');return {id:item.id,price:item.price}});
   // Real wrapped shop action, not an artificial edit of the authority.
   await page.evaluate(id=>buyShopItem('stickers',id),item.id);await ready();
   const after=await page.evaluate(async id=>{
    const row=await mk306Runtime.readVerifiedLive(),p=JSON.parse(row.rows.find(x=>x.key==='mq4_v305_authority').raw).profiles;
-   return {coins:p.A.coins,owned:p.A.inventory.stickers.includes(id),old:p.A.inventory.stickers.includes('st_pi'),b:p.B.coins,solved:p.A.solved,pending:row.rows.some(x=>x.key.startsWith('mq4_v305_pending:'))};
+   return {coins:p.A.coins,owned:p.A.inventory.stickers.includes(id),old:p.A.inventory.stickers.includes('st_pi'),b:p.B.coins,solved:p.A.solved,achievementCoins:ACHIEVEMENTS.filter(a=>p.A.achievementUnlocks?.[a.id]?.rewardGranted).reduce((n,a)=>n+Number(a.reward?.coins||0),0),spent:p.A.shopStats.spent,purchases:p.A.shopStats.purchases,pending:row.rows.some(x=>x.key.startsWith('mq4_v305_pending:'))};
   },item.id);
-  assert.deepEqual(after,{coins:150003-item.price,owned:true,old:true,b:777,solved:7,pending:false});
+  assert.equal(after.coins,before.coins-item.price+after.achievementCoins-before.achievementCoins,'shop debit plus recorded new rewards');
+  assert.equal(after.spent,before.spent+item.price);assert.equal(after.purchases,before.purchases+1);
+  assert.equal(after.owned,true);assert.equal(after.old,true);assert.equal(after.b,777);assert.equal(after.solved,7);assert.equal(after.pending,false);
   await page.evaluate(()=>{state.solved+=1;save()});await ready();
+  const saved=await page.evaluate(async()=>{const p=JSON.parse((await mk306Runtime.readVerifiedLive()).rows.find(x=>x.key==='mq4_v305_authority').raw).profiles.A;return {coins:p.coins,solved:p.solved,achievementCoins:ACHIEVEMENTS.filter(a=>p.achievementUnlocks?.[a.id]?.rewardGranted).reduce((n,a)=>n+Number(a.reward?.coins||0),0)}});
+  assert.equal(saved.solved,8);assert.equal(saved.coins,after.coins+saved.achievementCoins-after.achievementCoins);
   await page.reload({waitUntil:'domcontentloaded'});await ready();
   const restarted=await page.evaluate(async id=>{
    const p=JSON.parse((await mk306Runtime.readVerifiedLive()).rows.find(x=>x.key==='mq4_v305_authority').raw).profiles;
    return {coins:p.A.coins,owned:p.A.inventory.stickers.includes(id),b:p.B.coins,solved:p.A.solved,original:JSON.stringify(mk306Runtime.original().map(x=>[x.key,x.raw]).sort())};
   },item.id);
-  assert.deepEqual(restarted,{coins:after.coins,owned:true,b:777,solved:8,original:native});
+  assert.deepEqual(restarted,{coins:saved.coins,owned:true,b:777,solved:8,original:native});
   assert.deepEqual(errors,[]);
   console.log('PASS full generated index, exhausted native quota, boot replay, shop debit, inventory, progress, two profiles, restart, original bytes, absent warning');
   await ctx.close();
