@@ -9910,6 +9910,8 @@ let mk305InsideWrite=0,mk305WriteSerial=0,mk305LastWrite=Promise.resolve(true);
 const MK305_AUTHORITY_KEY="mq4_v305_authority";
 const MK305_LEGACY_REV="mk305LegacyRevision";
 const MK305_LEGACY_QUARANTINE="mq4_v305_legacy_quarantine:";
+const mk306QuotaIssues=new Set();
+const mk306FailedReserveRollbacks=new Map();
 function mk305ValidProfiles(p){
  return p&&typeof p==="object"&&!Array.isArray(p)&&Object.values(p).every(x=>x&&typeof x==="object"&&!Array.isArray(x));
 }
@@ -9958,12 +9960,50 @@ function mk306ReclaimCompatibilityHistory(){
  localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));
  return true;
 }
-function mk306SetWithQuotaReserve(key,value){
- try{localStorage.setItem(key,value);return false}
- catch(error){
-  if(!mk306IsQuotaError(error)||!mk306ReclaimCompatibilityHistory())throw error;
-  localStorage.setItem(key,value);return true;
+// Reclaim only a byte-identical single-profile mirror, never unique data.
+function mk306ReclaimRedundantSingleProfile(){
+ const doc=mk305ReadAuthority(),raw=localStorage.getItem("mq4");
+ if(!doc||raw===null||localStorage.getItem("mq4_profiles")!==mk305LegacyProjection(doc))return false;
+ const name=localStorage.getItem("mq4_current_profile");
+ if(!name||!Object.hasOwn(doc.profiles,name)||raw!==JSON.stringify(doc.profiles[name]))return false;
+ localStorage.removeItem("mq4");return true;
+}
+function mk306RestoreReserveValue(key,before,after){
+ if(before===after)return;
+ try{
+  if(localStorage.getItem(key)!==after)throw Error("Reserve changed during rollback");
+  if(before===null)localStorage.removeItem(key);else localStorage.setItem(key,before);
+  if(localStorage.getItem(key)!==before)throw Error("Reserve rollback readback mismatch");
+ }catch(error){
+  mk306FailedReserveRollbacks.set(crypto.randomUUID(),{key,before,after});
+  mk306QuotaIssues.add("reserve");
+  try{mk306ShowQuotaRescue()}catch(_){}
+  try{console.error("МатКвест: не удалось восстановить резерв",error)}catch(_){}
  }
+}
+function mk306RollbackReserve(reserve){
+ if(!reserve)return;
+ if(reserve.history)mk306RestoreReserveValue(MK305_AUTHORITY_KEY,reserve.authorityBefore,reserve.authorityAfter);
+ if(reserve.single)mk306RestoreReserveValue("mq4",reserve.singleBefore,null);
+}
+function mk306SetWithQuotaReserve(key,value){
+ let last;
+ try{localStorage.setItem(key,value);return null}
+ catch(error){if(!mk306IsQuotaError(error))throw error;last=error}
+ const reserve={history:false,single:false,authorityBefore:localStorage.getItem(MK305_AUTHORITY_KEY),
+  authorityAfter:null,singleBefore:localStorage.getItem("mq4")};
+ try{
+  if(mk306ReclaimCompatibilityHistory()){
+   reserve.history=true;reserve.authorityAfter=localStorage.getItem(MK305_AUTHORITY_KEY);
+   try{localStorage.setItem(key,value);return reserve}
+   catch(error){if(!mk306IsQuotaError(error))throw error;last=error}
+  }
+  if(mk306ReclaimRedundantSingleProfile()){
+   reserve.single=true;
+   localStorage.setItem(key,value);return reserve;
+  }
+  throw last;
+ }catch(error){mk306RollbackReserve(reserve);throw error}
 }
 function mk306WriteAuthorityWithQuotaFallback(doc){
  for(;;){
@@ -10012,13 +10052,13 @@ function mk305PublishProfiles(next,{consumed=null,reconciledRaw=null,replacement
  const projected=mk305LegacyProjection(doc);
  // Write the compatibility projection first, then commit the authoritative record.
  // If the latter fails, restore only our own projection; never roll back a third-party write.
- if(!replacement&&mk306SetWithQuotaReserve("mq4_profiles",projected))doc.history=[];
- else if(replacement)localStorage.setItem("mq4_profiles",projected);
+ const reserve=replacement?null:mk306SetWithQuotaReserve("mq4_profiles",projected);
+ if(reserve?.history)doc.history=[];
+ if(replacement)localStorage.setItem("mq4_profiles",projected);
  try{mk306WriteAuthorityWithQuotaFallback(doc)}
  catch(e){
-  if(localStorage.getItem("mq4_profiles")===projected){
-   try{if(previous===null)localStorage.removeItem("mq4_profiles");else localStorage.setItem("mq4_profiles",previous)}catch(_){}
-  }
+  if(localStorage.getItem("mq4_profiles")===projected)mk306RestoreReserveValue("mq4_profiles",previous,projected);
+  mk306RollbackReserve(reserve);
   throw e;
  }
 }
@@ -10160,6 +10200,14 @@ const MK305_PENDING_PREFIX="mq4_v305_pending:";
 const MK305_WRITER=globalThis.crypto?.randomUUID?.()||String(Math.random());
 let mk305EventSeq=0,mk305EventTime=0;
 const mk306FailedProfileWrites=new Map();
+const mk306FailedProfileBaselines=new Map();
+function mk306SupersedeFailedProfileWrites(base,serial){
+ for(const [id,meta] of mk306FailedProfileBaselines){
+  if(meta.base===base&&meta.serial<=serial){
+   mk306FailedProfileBaselines.delete(id);mk306FailedProfileWrites.delete(id);
+  }
+ }
+}
 function mk305EventSnapshot(base,local,name){
  const b=Object.create(null),l=Object.create(null);
  for(const key of new Set([...Object.keys(base),...Object.keys(local)])){
@@ -10231,7 +10279,7 @@ function mk305DrainWrites(){
         localStorage.getItem("mq4_profiles")!==mk305LegacyProjection(authority))throw e;
     }
    }else{localStorage.removeItem("mq4_current_profile");localStorage.removeItem("mq4")}
-  }catch(e){try{reportStorageError(e,false)}catch(_){}}
+  }catch(e){try{reportStorageError(e,false,"profiles")}catch(_){}}
  }
  return remote;
 }
@@ -10243,12 +10291,13 @@ function mk305QueueProtectedWrite(value){
  // On quota failure the old baseline remains intact and the caller sees the failure.
  const key=MK305_PENDING_PREFIX+event.id,raw=JSON.stringify(event);
  let needsReserve=false;
- try{localStorage.setItem(key,raw)}
+ try{localStorage.setItem(key,raw);mk306SupersedeFailedProfileWrites(base,serial)}
  catch(error){
-  if(!mk306IsQuotaError(error)||!navigator.locks?.request)throw error;
-  needsReserve=true;
+  if(!mk306IsQuotaError(error))throw error;
   mk306FailedProfileWrites.set(event.id,event);
-  // Do not display a fatal rescue warning before the locked retry has failed.
+  mk306FailedProfileBaselines.set(event.id,{base,serial});
+  if(!navigator.locks?.request)throw error;
+  needsReserve=true;
  }
  if(!needsReserve)mk305LocalProfiles=mk305Clone(local);
  if(!navigator.locks?.request){mk305LastWrite=Promise.resolve(true);return mk305LastWrite}
@@ -10263,14 +10312,15 @@ function mk305QueueProtectedWrite(value){
     mk306SetWithQuotaReserve(key,raw);
    }
    mk305LocalProfiles=mk305Clone(local);
-   mk306FailedProfileWrites.delete(event.id);
+   mk306SupersedeFailedProfileWrites(base,serial);
   }
   const merged=mk305DrainWrites();
   if(serial===mk305WriteSerial&&currentProfile===name&&mk305Same(state,local[name])&&mk305Same(profiles,local)&&merged[name]){
    profiles=mk305Clone(merged);state={...EMPTY_STATE,...mk305Clone(merged[name])};mk305LocalProfiles=mk305Clone(merged);
   }
+  if(serial===mk305WriteSerial)mk306ResolveProfileQuota();
   return true;
- }).catch(e=>{try{reportStorageError(e,true)}catch(_){};return false});
+ }).catch(e=>{try{reportStorageError(e,true,"profiles")}catch(_){};return false});
  return mk305LastWrite;
 }
 async function mk305WithProfileTransaction(fn){
@@ -11357,6 +11407,38 @@ let lastStorageErrorAt=0;
 // Additional candidate only: retain exact failed draft bytes without writing storage.
 const mk306FailedDrafts=new Map();
 const mk306RescueClickTargets=new WeakSet();
+function mk306HasUnresolvedStorage(){
+ try{return mkV877CorruptProfiles||mk306QuotaIssues.size>0||mk306FailedProfileWrites.size>0||
+  mk306FailedDrafts.size>0||mk306FailedReserveRollbacks.size>0||mk305PendingEvents().length>0}
+ catch(_){return true}
+}
+function mk306MaybeDismissQuotaRescue(){
+ if(!mk306HasUnresolvedStorage())document.getElementById("mk306-quota-rescue")?.remove();
+}
+function mk306ResolveProfileQuota(){
+ if(!mk306QuotaIssues.has("profiles"))return;
+ try{
+  const doc=mk305ReadAuthority();
+  if(mkV877CorruptProfiles||!doc||mk306FailedProfileWrites.size||mk305PendingEvents().length||
+     !mk305Same(doc.profiles,profiles)||!mk305Same(doc.profiles,mk305LocalProfiles)||
+     localStorage.getItem("mq4_profiles")!==mk305LegacyProjection(doc)||
+     localStorage.getItem("mq4_current_profile")!==currentProfile||
+     !Object.hasOwn(doc.profiles,currentProfile)||
+     !mk305Same(state,{...EMPTY_STATE,...doc.profiles[currentProfile]}))return;
+  mk306QuotaIssues.delete("profiles");mk306MaybeDismissQuotaRescue();
+ }catch(_){}
+}
+async function mk306RetryQuotaRecovery(){
+ if(mkV877CorruptProfiles)return false;
+ if(mk306QuotaIssues.has("profiles")||mk306FailedProfileWrites.size){
+  persistSilently();
+  await mk305FlushWrites();
+ }
+ if(mk306QuotaIssues.has("settings"))saveTeacherSettings();
+ if(mk306FailedDrafts.size&&typeof mk872HasActiveLearning==="function"&&mk872HasActiveLearning())mk872PersistDraft();
+ mk306MaybeDismissQuotaRescue();
+ return !document.getElementById("mk306-quota-rescue");
+}
 function mk306QuotaRescueData(){
  const snapshots=[];
  for(const key of Object.keys(localStorage)){
@@ -11365,7 +11447,7 @@ function mk306QuotaRescueData(){
   }
  }
  return {format:"matkvest_quota_rescue_v1",automaticImport:false,capturedAt:new Date().toISOString(),
-  snapshots,unsavedDrafts:Array.from(mk306FailedDrafts.values()),unsavedProfileWrites:Array.from(mk306FailedProfileWrites.values()),archiveEvidence:{status:"not_collected"},complete:false,currentProfile,volatileProfiles:mk305Clone(profiles),volatileState:mk305Clone(state),volatileBaseline:mk305Clone(mk305LocalProfiles)};
+  snapshots,unsavedDrafts:Array.from(mk306FailedDrafts.values()),unsavedProfileWrites:Array.from(mk306FailedProfileWrites.values()),failedReserveRollbacks:Array.from(mk306FailedReserveRollbacks.values()),archiveEvidence:{status:"not_collected"},complete:false,currentProfile,volatileProfiles:mk305Clone(profiles),volatileState:mk305Clone(state),volatileBaseline:mk305Clone(mk305LocalProfiles)};
 }
 // Only links created by this explicit rescue handler may bypass the lesson exit guard.
 function mk306DownloadRescue(data,filename){
@@ -11426,7 +11508,7 @@ async function mk306ReadArchiveRescueEvidence(){
  }finally{db.close()}
 }
 function mk306ShowQuotaRescue(){
- if(!document.body){document.addEventListener("DOMContentLoaded",mk306ShowQuotaRescue,{once:true});return}
+ if(!document.body){document.addEventListener("DOMContentLoaded",()=>{if(mk306QuotaIssues.size)mk306ShowQuotaRescue()},{once:true});return}
  if(document.getElementById("mk306-quota-rescue"))return;
  const host=document.createElement("aside");host.id="mk306-quota-rescue";
  host.setAttribute("role","alert");
@@ -11455,13 +11537,21 @@ function mk306ShowQuotaRescue(){
   }catch(error){note.textContent="Архивная база недоступна. Скачайте обычную аварийную копию. Не закрывайте вкладку."}
   finally{archive.disabled=false}
  };
- mk306RescueClickTargets.add(button);mk306RescueClickTargets.add(archive);
+ const retry=document.createElement("button");retry.type="button";retry.className="btn";retry.textContent="Повторить сохранение";
+ retry.onclick=async()=>{
+  retry.disabled=true;
+  try{
+   if(!await mk306RetryQuotaRecovery())note.textContent="Не все операции сохранены. Скачайте аварийную копию и не закрывайте вкладку.";
+  }catch(error){note.textContent="Сохранение пока недоступно. Скачайте аварийную копию."}
+  finally{retry.disabled=false}
+ };
+ mk306RescueClickTargets.add(button);mk306RescueClickTargets.add(archive);mk306RescueClickTargets.add(retry);
  // Keep the unresolved warning accessible without covering the lesson.
  const toggle=document.createElement("button");toggle.type="button";toggle.className="btn";
  toggle.setAttribute("aria-controls","mk306-quota-rescue-details");
  toggle.style.cssText="max-width:100%;white-space:normal;margin:0";
  const details=document.createElement("div");details.id="mk306-quota-rescue-details";
- details.append(message,button,note,archive);
+ details.append(message,retry,button,note,archive);
  let collapsed=false;
  const setCollapsed=(value)=>{
   collapsed=value;
@@ -11477,8 +11567,8 @@ function mk306ShowQuotaRescue(){
  mk306RescueClickTargets.add(toggle);
  host.append(toggle,details);setCollapsed(false);document.body.appendChild(host);
 }
-function reportStorageError(error,notify=false){
- if(mk306IsQuotaError(error)){try{mk306ShowQuotaRescue()}catch(_){}}
+function reportStorageError(error,notify=false,source="other"){
+ if(mk306IsQuotaError(error)){mk306QuotaIssues.add(source);try{mk306ShowQuotaRescue()}catch(_){}}
  try{console.error("МатКвест: не удалось сохранить данные в localStorage",error)}catch(e){}
  if(notify&&Date.now()-lastStorageErrorAt>4000){
    lastStorageErrorAt=Date.now();
@@ -11494,7 +11584,7 @@ function persistSilently(){
    mkV877ProtectedSet("mq4_profiles",JSON.stringify(profiles));
    mkV877ProtectedSet("mq4_current_profile",currentProfile);
    mkV877ProtectedSet("mq4",JSON.stringify(state));
- }catch(e){reportStorageError(e,false)}
+ }catch(e){reportStorageError(e,false,"profiles")}
 }
 function attemptTitle(key){
  key=String(key||"");
@@ -12267,7 +12357,7 @@ function save(){
     mkV877ProtectedSet("mq4_profiles",JSON.stringify(profiles));
     mkV877ProtectedSet("mq4_current_profile",currentProfile);
     mkV877ProtectedSet("mq4",JSON.stringify(state));
-  }catch(e){reportStorageError(e,true)}
+  }catch(e){reportStorageError(e,true,"profiles")}
   stats();
   showPendingAchievementToasts();
 }
@@ -13603,7 +13693,10 @@ function normalizeTeacherSettings(v){
 }
 function saveTeacherSettings(){
  teacherSettings=normalizeTeacherSettings(teacherSettings);appSettings=(appSettings&&typeof appSettings==="object")?appSettings:{};appSettings.teacherSettings=deepCopy(teacherSettings);
- try{localStorage.setItem(APP_SETTINGS_KEY,JSON.stringify(appSettings))}catch(e){reportStorageError(e,true)}
+ try{
+  const raw=JSON.stringify(appSettings);localStorage.setItem(APP_SETTINGS_KEY,raw);
+  if(localStorage.getItem(APP_SETTINGS_KEY)===raw&&mk306QuotaIssues.delete("settings"))mk306MaybeDismissQuotaRescue();
+ }catch(e){reportStorageError(e,true,"settings")}
 }
 function teacherFallbackHash(text){
  let h1=2166136261>>>0,h2=2246822519>>>0;const str=String(text||"");
@@ -28101,19 +28194,25 @@ function mk872LegacyItems(profile){
  let hadController=!!navigator.serviceWorker.controller;
  let reloading=false,reg=null,inFlight=false,lastCheck=0;
  function reportFailure(err){console.warn('МатКвест: обновление PWA',err)}
- function reloadOnUpdate(){
+ async function reloadOnUpdate(){
   if(!hadController){hadController=true;return}
   if(reloading)return;
+  reloading=true;let navigated=false;
   try{
+   if((typeof mk305FlushWrites==='function'&&await mk305FlushWrites()===false)||
+      (typeof mk306HasUnresolvedStorage==='function'&&mk306HasUnresolvedStorage())){
+    reportFailure('Данные не сохранены. Автообновление отложено.');return;
+   }
    if(typeof mk872HasActiveLearning==='function'&&mk872HasActiveLearning()){
     if(typeof mk872PersistDraft!=='function'||!mk872PersistDraft()){
      reportFailure('Черновик не сохранён. Автообновление отложено, чтобы не потерять решение.');
      return;
     }
    }
-   reloading=true;
-   window.location.reload();
-  }catch(err){reloading=false;reportFailure(err)}
+   if(typeof mk306HasUnresolvedStorage==='function'&&mk306HasUnresolvedStorage())return;
+   window.location.reload();navigated=true;
+  }catch(err){reportFailure(err)}
+  finally{if(!navigated)reloading=false}
  }
  navigator.serviceWorker.addEventListener('controllerchange',reloadOnUpdate);
  function checkForUpdate(){
@@ -28494,11 +28593,13 @@ function mk872PersistDraft(){
    catch(error){
     if(mk306IsQuotaError(error)){
      mk306FailedDrafts.set(rescueKey,{profileId,attemptId:d.attemptId,raw:draftRaw});
-     try{reportStorageError(error,true)}catch(_){}
+     try{reportStorageError(error,true,"draft")}catch(_){}
     }
     throw error;
    }
-   mk306FailedDrafts.delete(rescueKey);return true;
+   mk306FailedDrafts.delete(rescueKey);
+   if(!mk306FailedDrafts.size&&mk306QuotaIssues.delete("draft"))mk306MaybeDismissQuotaRescue();
+   return true;
  }catch(e){console.warn('МатКвест: не удалось сохранить черновик попытки',e);return false}
  finally{mk872Saving=false}
 }
