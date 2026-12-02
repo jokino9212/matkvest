@@ -4,7 +4,7 @@ on:
     branches: [fix/v306-indexeddb-quota-migration]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -23,3 +23,20 @@ jobs:
             index.html
             sw.js
           if-no-files-found: error
+      - name: Materialize verified frontend on candidate branch
+        if: github.ref == 'refs/heads/fix/v306-indexeddb-quota-migration' && github.event_name == 'push'
+        shell: bash
+        env:
+          EXPECTED_INDEX_SHA256: 308c282a714d1f1e20d26d9cc91f73344599191a0ebe6c3320981f22674f2dbb
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "$EXPECTED_INDEX_SHA256  index.html" | sha256sum -c -
+          grep -F "const APP_BUILD_HASH = \"$EXPECTED_INDEX_SHA256\";" sw.js
+          git add -- index.html sw.js
+          test "$(git diff --cached --name-only)" = "$(printf 'index.html\nsw.js')"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Materialize browser-verified v306 IndexedDB frontend"
+          git push origin HEAD:refs/heads/fix/v306-indexeddb-quota-migration
+          git rev-parse HEAD
