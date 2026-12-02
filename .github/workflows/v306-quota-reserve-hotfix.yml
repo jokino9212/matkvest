@@ -22,8 +22,85 @@ jobs:
           fi
           python3 - <<'PY'
           from pathlib import Path
-          import hashlib
-          assert hashlib.sha256(Path('index.html').read_bytes()).hexdigest() in Path('sw.js').read_text()
+          import hashlib,re
+          p=Path('index.html')
+          s=p.read_bytes().decode('utf-8')
+          old='  mk306FailedProfileWrites.set(event.id,event);\n  try{reportStorageError(error,false)}catch(_){}'
+          new='  mk306FailedProfileWrites.set(event.id,event);\n  // Do not display a fatal rescue warning before the locked retry has failed.'
+          if old in s:
+              assert s.count(old)==1
+              s=s.replace(old,new)
+          assert new in s
+          # A committed authoritative profile is not lost if only its redundant single-profile mirror is full.
+          old=' }\n return localStorage.setItem(key,value);\n}\ntry{mk305LocalProfiles=mk305ReadProfiles()}'
+          new=' }\n try{return localStorage.setItem(key,value)}catch(error){\n  if(key!=="mq4"||!mk305InsideWrite||!mk306IsQuotaError(error))throw error;\n  const doc=mk305ReadAuthority();\n  if(!doc||!mk305Same(doc.profiles[currentProfile],JSON.parse(value))||localStorage.getItem("mq4_profiles")!==mk305LegacyProjection(doc))throw error;\n }\n}\ntry{mk305LocalProfiles=mk305ReadProfiles()}'
+          if old in s:
+              assert s.count(old)==1
+              s=s.replace(old,new)
+          assert new in s
+          p.write_bytes(s.encode('utf-8'))
+          sw=Path('sw.js')
+          w,n=re.subn(r'const APP_BUILD_HASH = "[0-9a-f]{64}";','const APP_BUILD_HASH = "'+hashlib.sha256(p.read_bytes()).hexdigest()+'";',sw.read_text())
+          assert n==1
+          sw.write_text(w)
+          t=Path('audits/v306_quota_reserve_hotfix_browser.cjs')
+          s=t.read_text()
+          old="    if(localStorage.getItem(eventKey)!==null)throw Error('Pending event not released');"
+          new=old+"\n    if(document.getElementById('mk306-quota-rescue'))throw Error('Recovered quota falsely raised fatal rescue');"
+          if new not in s:
+              assert s.count(old)==1
+              s=s.replace(old,new)
+          old="  console.log('PASS quota reserve, other pupil, inventory, progress, replay, reload',result);"
+          new=old+"""
+            const real=await page.evaluate(async(name)=>{
+              await mk305FlushWrites();
+              const check=(v,m)=>{if(!v)throw Error(m)};
+              const type='stickers',item=SHOP_CATALOG[type].find(x=>!x.rewardOnly&&x.price>0&&x.price<state.coins&&x.level<=levelFor(state.xp)&&!isOwned(type,x.id));
+              check(item,'No eligible synthetic purchase');
+              await buyShopItem(type,item.id);
+              await mk305FlushWrites();
+              const purchased=mk305ReadAuthority().profiles[name];
+              check(purchased.inventory[type].includes(item.id),'Purchase not persisted');
+              const balance=purchased.coins;
+              await buyShopItem(type,item.id);
+              check(mk305ReadAuthority().profiles[name].coins===balance,'Repeated purchase charged twice');
+              await navigator.locks.request(MK305_PROFILE_LOCK,()=>{
+                const doc=mk305ReadAuthority();
+                doc.history=[{revision:'real-quota-old',profiles:{large:{blob:'x'.repeat(250000)}}}];
+                localStorage.setItem(MK305_AUTHORITY_KEY,JSON.stringify(doc));
+              });
+              const fill='__mk306_test_fill__';let lo=0,hi=8*1024*1024,failed=false;
+              while(hi-lo>1){
+                const mid=Math.floor((hi+lo)/2);
+                try{localStorage.setItem(fill,'x'.repeat(mid));lo=mid}
+                catch(e){if(!mk306IsQuotaError(e))throw e;failed=true;hi=mid}
+              }
+              check(failed,'Native quota not reached');
+              try{
+                state.coins+=7;profiles[currentProfile]=mk305Clone(state);
+                check(await mk305QueueProtectedWrite(JSON.stringify(profiles)),'Native quota retry failed');
+                const a=mk305ReadAuthority();
+                check(a.profiles[name].coins===balance+7,'Native quota balance mismatch');
+                check(a.profiles[name].inventory[type].includes(item.id),'Native quota lost purchase');
+                check(a.profiles['Synthetic second'].coins===777,'Native quota lost second student');
+                check(!a.history.some(x=>x.revision==='real-quota-old'),'Native reserve not reclaimed');
+                check(!document.getElementById('mk306-quota-rescue'),'Native recovered quota raised fatal rescue');
+                return {name,id:item.id,coins:balance+7};
+              }finally{localStorage.removeItem(fill)}
+            },result.name);
+            await page.reload({waitUntil:'domcontentloaded'});
+            await page.evaluate(async(real)=>{
+              await mk305FlushWrites();
+              const a=mk305ReadAuthority();
+              if(a.profiles[real.name].coins!==real.coins||!a.profiles[real.name].inventory.stickers.includes(real.id)||a.profiles['Synthetic second'].coins!==777||a.profiles[real.name].courseProgress['g4:numbers'].best[0]!==4)throw Error('Native quota purchase/restart regression');
+            },real);
+            console.log('PASS native quota, repeated purchase, purchased inventory, repeated save and reload, no false rescue',real);
+          """
+          if new not in s:
+              assert s.count(old)==1
+              s=s.replace(old,new)
+          t.write_text(s)
+          assert hashlib.sha256(p.read_bytes()).hexdigest() in sw.read_text()
           PY
       - run: npm install --no-save --no-package-lock playwright@1.56.1
       - name: Actual quota reserve, idempotency, restart
@@ -33,7 +110,7 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add index.html sw.js
+          git add index.html sw.js audits/v306_quota_reserve_hotfix_browser.cjs
           if ! git diff --cached --quiet; then
             git commit -m "fix(v306): verified quota reserve frontend candidate"
             git push origin HEAD:fix/v306-quota-reserve-hotfix
