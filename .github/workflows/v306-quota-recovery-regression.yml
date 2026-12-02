@@ -1,0 +1,47 @@
+name: v306 emergency verified storage recovery
+on:
+  push:
+    branches: [fix/v306-quota-recovery-regression]
+    paths:
+      - .github/workflows/v306-quota-recovery-regression.yml
+      - audits/v306_quota_recovery_patch.py
+      - audits/v306_quota_recovery_browser.cjs
+      - audits/stage26_quota_legacy_browser.cjs
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Materialize exact frontend patch
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 audits/v306_quota_recovery_patch.py
+          python3 audits/g7_stage12_sync_pwa.py --check
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - name: Native quota, hard failure, verified retry, inventory and restart
+        run: node audits/v306_quota_recovery_browser.cjs
+      - name: Legacy migration and exact failure rollback at three widths
+        run: node audits/stage26_quota_legacy_browser.cjs
+      - name: Preserve corrupt source and existing profiles
+        run: node audits/stage26_corrupt_storage_browser.cjs
+      - name: Verified restore and preserved profiles
+        run: node audits/stage26_verified_recovery_browser.cjs
+      - name: Service worker verified refresh and offline regression
+        run: |
+          node audits/pwa_verified_refresh_browser.cjs
+          node audits/stage28_offline_pwa_browser.cjs
+      - name: Commit only tested frontend to emergency branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html sw.js
+          git commit -m "fix(v306): verified recovery, reversible quota reserve and safe PWA reload"
+          git push origin HEAD:fix/v306-quota-recovery-regression
