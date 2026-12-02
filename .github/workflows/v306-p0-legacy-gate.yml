@@ -1,0 +1,40 @@
+name: v306 P0 legacy capacity invariant
+on:
+  push:
+    branches: ['fix/v306-quota-p0-capacity']
+    paths: ['.github/workflows/v306-p0-legacy-gate.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(sha256sum index.html | cut -d' ' -f1)" = 89b0dc05ec536b9e8d3b19880cb37da6e09d2ceb04f94d121fe8979cd2fbe13a
+          npm ci
+          npm install --no-save --no-package-lock playwright@1.56.1
+      - name: Retain every original legacy test assertion except authorized checkpoint eviction
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          original = Path("audits/stage26_quota_legacy_browser.cjs").read_text()
+          anchor = "   assert.equal(quota.authorityAfter,quota.authorityBefore,'Quota failure overwrote protected authority');"
+          assert original.count(anchor) == 1
+          new = """   const beforeAuthority=JSON.parse(quota.authorityBefore),afterAuthority=JSON.parse(quota.authorityAfter);
+             const {history:beforeHistory,...beforeProtected}=beforeAuthority;
+             const {history:afterHistory,...afterProtected}=afterAuthority;
+             assert.deepEqual(afterProtected,beforeProtected,'Quota failure changed current authority, revision, receipt or other protected field');
+             assert(afterHistory.length<=beforeHistory.length,'Quota failure added history');
+             assert.deepEqual(afterHistory,beforeHistory.slice(beforeHistory.length-afterHistory.length),'Quota failure changed checkpoint contents instead of dropping oldest copies');
+             console.log('EXACT_CURRENT_AUTHORITY_AND_HISTORY_SUFFIX_PASS',width,beforeHistory.length,afterHistory.length);"""
+          Path("audits/v306_p0_legacy_capacity_browser.cjs").write_text(original.replace(anchor,new))
+          PY
+          node audits/v306_p0_legacy_capacity_browser.cjs
