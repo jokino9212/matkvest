@@ -2,6 +2,10 @@ name: v306 stage 3 profile economy candidate
 on:
   push:
     branches: [fix/v306-stage3-profile-economy]
+    paths-ignore:
+      - '.github/workflows/v306-stage3-pin.yml'
+      - '.github/workflows/v306-stage3-profile-economy.yml'
+      - 'audits/v306_stage3_checkpoint.md'
   workflow_dispatch:
 permissions:
   contents: read

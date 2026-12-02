@@ -1,0 +1,41 @@
+name: v306 stage 3 pin accepted frontend
+on:
+  push:
+    branches: [fix/v306-stage3-profile-economy]
+    paths: ['.github/workflows/v306-stage3-pin.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  pin:
+    if: github.ref == 'refs/heads/fix/v306-stage3-profile-economy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Materialize exact accepted frontend
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run view 46916844435 --json conclusion,headSha --jq 'select(.conclusion=="success" and .headSha=="34434bac47f499aa8a7d7674220d5dec1d69584d") | .headSha' | grep -Fx '34434bac47f499aa8a7d7674220d5dec1d69584d'
+          python3 audits/v306_stage3_materialize.py
+          echo '1609671191f3fd102c9b954aea8c94129c843b155f67aedb0934ad94bba5ffda  index.html' | sha256sum -c
+          python3 audits/g7_stage12_sync_pwa.py --check
+          sha256sum index.html sw.js
+          git diff --exit-code -- g8-textbook.js
+      - name: Commit only on the working branch
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/fix/v306-stage3-profile-economy
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" = "$GITHUB_SHA"
+          git add -- index.html sw.js
+          test "$(git diff --cached --name-only | sort | tr '\n' ' ')" = "index.html sw.js "
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Pin exact accepted v30604 frontend from stage 3 CI 46916844435"
+          git push origin HEAD:refs/heads/fix/v306-stage3-profile-economy
+          echo "STAGE3_PINNED_HEAD $(git rev-parse HEAD)"
