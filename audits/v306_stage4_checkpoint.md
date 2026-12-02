@@ -1,0 +1,3 @@
+# Stage 4 of 6: recovery and backup
+Base 66c575c57a11a7d99dc2fa256c15b76dfc2cb740; accepted stage 3 pin CI 46917252358. Main/production/backend unchanged. Synthetic profiles only.
+First package: explicit full v4 backup restore on boot failure; raw native and live evidence in atomic transaction with replacement; preview token and recovery epoch fence. Original bytes are retained. No automatic import of damaged evidence. Remaining: normal export/import and legacy backup compatibility; legacy pending reward evidence; explicit retention policy and complete targeted regression. Do not mark stage closed until verified.

@@ -5,7 +5,7 @@ const native=root.localStorage, api=root.mk306IdbMigration;
 const relevant=k=>k==="mq4"||k.startsWith("mq4_")||k.startsWith("mk872_learning_draft_v1_")||k==="mk_v877_corrupt_profiles_rescue"||k==="mq5_full"||k==="mq_dev_mode_enabled_870";
 let committed=new Map(), active=null, pending=0, critical=0, fatal=null, tail=Promise.resolve(), ready=false;
 const overlays=new Map(), failedOperations=[];
-let stagedBatch=null, presentationFailure=null;
+let stagedBatch=null, presentationFailure=null, recoveryEpoch=null, bootFailed=false;
 const fromView=view=>new Map(Object.keys(view).map(k=>[k,view.getItem(k)]));
 const nativeRows=()=>Object.keys(native).sort().map(key=>({key,raw:native.getItem(key)}));
 function renderFatal(){
@@ -23,6 +23,34 @@ function renderFatal(){
   a.href=url;a.download="MatKvest-IDB-rescue.json";panel.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
  };
  panel.append(text,detail,download);document.body.append(panel);
+ if(bootFailed)mountRecovery(panel);
+}
+function mountRecovery(panel){
+ const title=document.createElement("h2");title.textContent="Восстановление МатКвеста";
+ const message=document.createElement("p");message.setAttribute("role","status");message.textContent="Исходные данные не изменены. Выберите полную резервную копию (JSON) для восстановления.";
+ const file=document.createElement("input");file.type="file";file.accept=".json,application/json";file.setAttribute("aria-label","Полная резервная копия");
+ const confirm=document.createElement("button");confirm.textContent="Восстановить из полной копии";confirm.disabled=true;
+ const evidence=document.createElement("button");evidence.textContent="Скачать исходные данные для восстановления";
+ let selected=null,inspection=null;
+ const inspect=async()=>api.inspectRecovery(native);
+ evidence.onclick=async()=>{try{
+  const snapshot=await inspect(),url=URL.createObjectURL(new Blob([JSON.stringify({format:"matkvest-recovery-evidence-v1",...snapshot})],{type:"application/json"}));
+  const a=document.createElement("a");a.href=url;a.download="MatKvest-recovery-evidence.json";panel.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }catch(e){message.textContent=String(e.message||e)}};
+ file.onchange=async()=>{confirm.disabled=true;selected=null;inspection=null;try{
+  const f=file.files?.[0];if(!f)return;if(f.size>64*1024*1024)throw Error("Слишком большой файл");
+  const data=JSON.parse(await f.text());api.validateFullBackup(data);
+  const snapshot=await inspect();selected=data;inspection=snapshot;
+  message.textContent="Будут восстановлены профили: "+Object.keys(data.profiles).join(", ")+". Повреждённые данные останутся в отдельной защитной копии.";
+  confirm.disabled=false;
+ }catch(e){message.textContent=String(e.message||e)}};
+ confirm.onclick=async()=>{if(!selected||!inspection)return;confirm.disabled=true;file.disabled=true;try{
+  const receipt=await api.restoreFull(selected,inspection.token,native);
+  if(!receipt.committed)throw Error("RECOVERY_UNCONFIRMED");
+  message.textContent="Восстановление подтверждено. Перезапуск приложения…";
+  location.reload();
+ }catch(e){message.textContent="Восстановление не подтверждено: "+String(e.message||e)+". Выберите файл заново.";file.disabled=false;file.value="";selected=null;inspection=null}};
+ panel.prepend(title);panel.append(evidence,file,message,confirm);
 }
 function fail(error){if(!fatal)fatal=error instanceof Error?error:Error(String(error));console.error("MatKvest IDB: unconfirmed operation",error);renderFatal()}
 function updateBusy(){if(document.body&&!fatal)document.body.inert=critical>0;}
@@ -43,7 +71,7 @@ function run(fn){
     if(result&&typeof result.then==="function")throw Error("ASYNC_PROFILE_CALLBACK");
     next=fromView(view);return result;
    }finally{active=null}
-  },native);
+  },native,recoveryEpoch);
   if(!receipt.committed||!next)throw Error("UNCONFIRMED_PROFILE_WRITE");
   committed=next;
   for(const action of after){
@@ -132,11 +160,15 @@ async function boot(drain){
  // Verify the source and recover durable v305 events in one locked transaction.
  const row=await api.activateAndDrain(native,view=>{if(view.getItem("mq4_profiles")!==null||view.getItem("mq4_v305_authority")!==null)drain(view)});
  if(!row.committed)throw Error("UNCONFIRMED_PROFILE_WRITE");
+ recoveryEpoch=row.recoveryEpoch||null;
  committed=new Map(row.rows.map(r=>[r.key,r.raw]));
  Object.defineProperty(root,"localStorage",{configurable:true,get:()=>facade});
 }
 root.mk306Runtime=Object.freeze({
  boot,installGuards,run,stage,runCritical,defer,flush,fail,
+ failBoot(error){bootFailed=true;fail(error)},
+ inspectRecovery:()=>api.inspectRecovery(native),
+ restoreFull:(data,token)=>api.restoreFull(data,token,native),
  unresolved:()=>!!fatal||pending>0,
  recordFailure:(event)=>{failedOperations.push(event)},
  original:nativeRows,

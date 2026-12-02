@@ -3,9 +3,13 @@
 "use strict";
 const DB="matkvest-v306-profile-migration", STORE="snapshots", LIVE="live", LOCK="matkvest:mq4_profiles:v305";
 const relevant=k=>k==="mq4"||k.startsWith("mq4_")||k.startsWith("mk872_learning_draft_v1_")||k==="mk_v877_corrupt_profiles_rescue"||k==="mq5_full"||k==="mq_dev_mode_enabled_870";
-function capture(storage){
+function rawCapture(storage){
  const rows=Object.keys(storage).filter(relevant).sort().map(key=>({key,raw:storage.getItem(key)}));
  if(rows.some(r=>typeof r.raw!=="string"))throw Error("SOURCE_CHANGED");
+ return rows;
+}
+function capture(storage){
+ const rows=rawCapture(storage);
  const authority=rows.find(r=>r.key==="mq4_v305_authority");
  const legacy=rows.find(r=>r.key==="mq4_profiles");
  const single=rows.find(r=>r.key==="mq4");
@@ -92,7 +96,7 @@ async function liveRead(){
  }finally{db.close()}
 }
 async function assertNativeSource(storage,hash){
- if(await digest(capture(storage))!==hash)throw Error("LEGACY_SOURCE_CHANGED");
+ if(await digest(rawCapture(storage))!==hash)throw Error("LEGACY_SOURCE_CHANGED");
 }
 async function liveCAS(expected,row){
  const db=await open();
@@ -151,12 +155,18 @@ async function mutateLocked(before,fn,storage,sourceChecked=false){
   const unchanged=rows.length===before.rows.length&&rows.every((row,i)=>row.key===before.rows[i].key&&row.raw===before.rows[i].raw);
   const hash=unchanged?before.hash:await digest(rows);
   await assertNativeSource(storage,before.sourceHash);
-  if(hash===before.hash)return {result,revision:before.revision,hash,rows:before.rows,committed:true};
-  const verified=await liveCAS(before,{format:1,revision:before.revision+1,sourceHash:before.sourceHash,hash,rows});
+  if(hash===before.hash)return {result,revision:before.revision,hash,rows:before.rows,recoveryEpoch:before.recoveryEpoch||null,committed:true};
+  const verified=await liveCAS(before,{...before,revision:before.revision+1,hash,rows});
   await assertNativeSource(storage,before.sourceHash);
-  return {result,revision:verified.revision,hash:verified.hash,rows:verified.rows,committed:true};
+  return {result,revision:verified.revision,hash:verified.hash,rows:verified.rows,recoveryEpoch:verified.recoveryEpoch||null,committed:true};
 }
-async function mutate(fn,storage=localStorage){return locked(async()=>mutateLocked(await liveRead(),fn,storage));}
+async function mutate(fn,storage=localStorage,epoch){
+ return locked(async()=>{
+  const row=await liveRead();
+  if(epoch!==undefined&&(row?.recoveryEpoch||null)!==epoch)throw Error("RECOVERY_EPOCH_CHANGED");
+  return mutateLocked(row,fn,storage);
+ });
+}
 async function activateAndDrain(storage,drain){
  return locked(async()=>{
   const before=await activateLocked(storage);
@@ -165,5 +175,74 @@ async function activateAndDrain(storage,drain){
  });
 }
 
-root.mk306IdbMigration=Object.freeze({stage,readVerified,activate,readLive,mutate,activateAndDrain});
+// Recovery only accepts an explicit full v4 backup. No guessed merges or
+// destructive clearing of the original. Store evidence and replacement in
+// one strict transaction, with a stale-preview fence.
+async function rawLive(){
+ const db=await open();try{return (await transaction(db,"readonly",s=>s.get("authority"),LIVE))??null}finally{db.close()}
+}
+async function inspectLocked(storage){
+ const native=rawCapture(storage),live=await rawLive();
+ const evidence=[{key:"native",raw:JSON.stringify(native)},{key:"live",raw:JSON.stringify(live)}];
+ return {native,live,token:await digest(evidence),evidence};
+}
+async function inspectRecovery(storage=localStorage){return locked(()=>inspectLocked(storage))}
+function validateFullBackup(data){
+ if(!data||data.format!=="matkvest-4-backup"||data.version!==4||data.scope!=="all")throw Error("Нужна полная резервная копия МатКвеста версии 4");
+ const p=data.profiles,ids=new Set();
+ if(!p||typeof p!=="object"||Array.isArray(p)||!Object.keys(p).length||!Object.hasOwn(p,data.currentProfile))throw Error("Некорректный список профилей");
+ for(const [name,v] of Object.entries(p)){
+  if(!name.trim()||Object.hasOwn(Object.prototype,name)||name==="prototype"||!v||typeof v!=="object"||Array.isArray(v)||typeof v.profileId!=="string"||!v.profileId||ids.has(v.profileId))throw Error("Некорректный или повторный ID профиля");
+  ids.add(v.profileId);
+  for(const k of ["coins","xp"])if(!Number.isSafeInteger(v[k])||v[k]<0)throw Error("Некорректный баланс профиля");
+  if(v.attemptHistory!==undefined&&!Array.isArray(v.attemptHistory))throw Error("Некорректная история занятий");
+ }
+ if(data.teacherSettings!==undefined&&(!data.teacherSettings||typeof data.teacherSettings!=="object"||Array.isArray(data.teacherSettings)))throw Error("Некорректные настройки преподавателя");
+ return true;
+}
+async function restoreFull(data,token,storage=localStorage){
+ validateFullBackup(data);
+ return locked(async()=>{
+  const old=await inspectLocked(storage);
+  if(old.token!==token)throw Error("RECOVERY_PREVIEW_STALE");
+  const sourceHash=await digest(old.native);
+  const profiles=JSON.parse(JSON.stringify(data.profiles)),rev=crypto.randomUUID();
+  for(const p of Object.values(profiles)){p.mk305StorageGeneration=crypto.randomUUID();delete p.mk305AppliedSaves}
+  const doc={schema:1,revision:rev,profiles,history:[],consumed:[]};
+  const projection=Object.fromEntries(Object.entries(profiles).map(([name,p])=>[name,{...p,mk305LegacyRevision:rev}]));
+  const map=new Map([["mq4_v305_authority",JSON.stringify(doc)],["mq4_profiles",JSON.stringify(projection)],["mq4_current_profile",data.currentProfile],["mq4",JSON.stringify(profiles[data.currentProfile])]]);
+  if(data.teacherSettings)map.set("mq4_app_settings",JSON.stringify({teacherSettings:data.teacherSettings}));
+  // Keep only verified drafts belonging to this exact backup, if supplied.
+  if(data.drafts!==undefined){
+   if(!Array.isArray(data.drafts))throw Error("INVALID_BACKUP_DRAFTS");
+   const ids=new Set(Object.values(profiles).map(p=>p.profileId)),seen=new Set();
+   for(const d of data.drafts){
+    if(!d||typeof d.key!=="string"||!d.key.startsWith("mk872_learning_draft_v1_")||typeof d.raw!=="string"||seen.has(d.key)||!ids.has(decodeURIComponent(d.key.slice("mk872_learning_draft_v1_".length))))throw Error("INVALID_BACKUP_DRAFT");
+    JSON.parse(d.raw);seen.add(d.key);map.set(d.key,d.raw);
+   }
+  }
+  const rows=rowsOf(map);capture(checkedStorage(map));
+  const row={format:1,revision:Number.isSafeInteger(old.live?.revision)&&old.live.revision>=0&&old.live.revision<Number.MAX_SAFE_INTEGER?old.live.revision+1:0,sourceHash,hash:await digest(rows),rows,recoveryEpoch:rev};
+  await assertNativeSource(storage,sourceHash);
+  const db=await open();
+  try{await new Promise((ok,bad)=>{
+   const tx=db.transaction([STORE,LIVE],"readwrite",{durability:"strict"}),live=tx.objectStore(LIVE),archive=tx.objectStore(STORE);
+   const get=live.get("authority");let stale=false;
+   get.onsuccess=()=>{
+    if(JSON.stringify(get.result??null)!==JSON.stringify(old.live)){stale=true;tx.abort();return}
+    archive.put({hash:sourceHash,rows:old.native,format:1});
+    archive.put({hash:old.token,rows:old.evidence,format:1,recovery:true});
+    live.put(row,"authority");
+   };
+   tx.oncomplete=ok;tx.onabort=()=>bad(stale?Error("RECOVERY_PREVIEW_STALE"):tx.error||Error("RECOVERY_ABORTED"));tx.onerror=()=>{};
+  })}finally{db.close()}
+  const verified=await liveRead();
+  if(verified?.hash!==row.hash||verified?.recoveryEpoch!==rev)throw Error("RECOVERY_READBACK_MISMATCH");
+  if(JSON.stringify(await readVerified(old.token))!==JSON.stringify(old.evidence))throw Error("RECOVERY_EVIDENCE_MISMATCH");
+  if(JSON.stringify(await readVerified(sourceHash))!==JSON.stringify(old.native))throw Error("RECOVERY_SOURCE_MISMATCH");
+  await assertNativeSource(storage,sourceHash);
+  return {committed:true,hash:row.hash,archiveHash:old.token,sourceHash,recoveryEpoch:rev};
+ });
+}
+root.mk306IdbMigration=Object.freeze({stage,readVerified,activate,readLive,mutate,activateAndDrain,inspectRecovery,validateFullBackup,restoreFull});
 })(globalThis);
