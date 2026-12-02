@@ -1,0 +1,47 @@
+name: v306 stage 2 remaining special learning
+on:
+  push:
+    branches: [fix/v306-stage2-idb-regression]
+    paths:
+      - audits/v306_stage2_special_browser.cjs
+      - audits/v306_stage2_materialize.py
+      - audits/v306_idb_frontend_runtime.js
+      - .github/workflows/v306-stage2-special.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  special:
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.56.1-noble
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [review, plan, quickplan, mix, grade4, table, column]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: python3 audits/v306_stage2_materialize.py
+      - run: python3 audits/g7_stage12_sync_pwa.py --check
+      - run: node audits/v306_stage2_special_browser.cjs ${{ matrix.scenario }}
+  candidate:
+    needs: special
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 audits/v306_stage2_materialize.py
+      - run: python3 audits/g7_stage12_sync_pwa.py --check
+      - run: sha256sum index.html sw.js g8-textbook.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v306-stage2-verified-frontend
+          path: |
+            index.html
+            sw.js
+            g8-textbook.js

@@ -2,6 +2,11 @@ name: v306 stage 2 async IndexedDB regression
 on:
   push:
     branches: [fix/v306-stage2-idb-regression]
+    paths-ignore:
+      - 'audits/v306_stage2_special_browser.cjs'
+      - 'audits/v306_stage2_checkpoint.md'
+      - '.github/workflows/v306-stage2-special.yml'
+      - '.github/workflows/v306-stage2-idb-regression.yml'
   workflow_dispatch:
 permissions:
   contents: read
