@@ -3,6 +3,7 @@
 // Requires official MATKVEST_PAGES_URL, never hardcodes an assumed hostname.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
+const {applicationHtml,ready}=require('./v306_bootstrap_test_helpers.cjs');
 const crypto=require('node:crypto');
 const {chromium}=require('playwright');
 const url=process.env.MATKVEST_PAGES_URL;
@@ -15,8 +16,9 @@ const expected=crypto.createHash('sha256').update(html).digest('hex');
 const cacheVersion=Number(sw.match(/const CACHE_NAME = "matkvest-iphone-v(\d+)";/)?.[1]);
 assert(Number.isInteger(cacheVersion)&&cacheVersion>=158,'Unsupported PWA release');
 const cacheName='matkvest-iphone-v'+cacheVersion;
-const usesVue=html.includes('const knowledgeMapUrl = ');
-const g5Tags=[...html.toString('utf8').matchAll(/<script src="g5-[\w-]+\.js\?v=(\d+)"><\/script>/g)];
+const documentHtml=applicationHtml(html);
+const usesVue=documentHtml.includes('const knowledgeMapUrl = ');
+const g5Tags=[...documentHtml.matchAll(/<script src="g5-[\w-]+\.js\?v=(\d+)"><\/script>/g)];
 assert.equal(g5Tags.length,19);
 assert(g5Tags.every(tag=>Number(tag[1])===cacheVersion),'Grade 5 HTML JS cache-bust does not match PWA version');
 assert(sw.includes('const APP_BUILD_HASH = "'+expected+'";'));
@@ -47,13 +49,13 @@ async function browserTest(browser,width){
  const page=await ctx.newPage(),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  try{
-  await page.goto(root.href,{waitUntil:'domcontentloaded',timeout:120000});
+  await page.goto(root.href,{waitUntil:'domcontentloaded',timeout:120000});await ready(page);
   const gradeButton=page.locator('.grade-card').getByRole('button',{name:'Открыть 5 класс',exact:true});
   const homeSummary=page.locator('#mainView #g5HomeProgress');
   const expectedHome='Пройдено тем: 0/74 • этапов: 0/222';
   assert.equal(await homeSummary.innerText(),expectedHome);
   await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>null));
-  await page.reload({waitUntil:'domcontentloaded',timeout:120000});
+  await page.reload({waitUntil:'domcontentloaded',timeout:120000});await ready(page);
   const homeAfterReload=await homeSummary.innerText();
   assert.equal(homeAfterReload,expectedHome);
   console.log('PASS_PAGES_GRADE5_HOME_RELOAD',JSON.stringify({width,summary:homeAfterReload}));
@@ -81,7 +83,7 @@ async function browserTest(browser,width){
   await page.evaluate(()=>navigator.serviceWorker.ready);
   // The page must be fresh on every in-Grade-5 reload, not just first open.
   for(let i=0;i<3;i++){
-   await page.reload({waitUntil:'domcontentloaded',timeout:120000});
+   await page.reload({waitUntil:'domcontentloaded',timeout:120000});await ready(page);
    await contents.waitFor();
    const state=await page.evaluate(async usesVue=>{
     const id='area_units_g5';
@@ -118,7 +120,7 @@ async function browserTest(browser,width){
   const theory=await lesson.innerText();
   assert.match(theory,/1 га = 100 а/);
   await ctx.setOffline(true);
-  await page.reload({waitUntil:'domcontentloaded',timeout:120000});
+  await page.reload({waitUntil:'domcontentloaded',timeout:120000});await ready(page);
   await lesson.waitFor();
   await contents.waitFor();
   assert.equal(await lesson.innerText(),theory);

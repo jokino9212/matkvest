@@ -2,6 +2,16 @@
 // §30 independent visible-question oracle: derive every rational answer from displayed
 // Russian wording and genuine SVG sharing strips, never from generator plans or answer keys.
 const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=require('playwright');
+const {ready}=require('./v306_bootstrap_test_helpers.cjs');
+const http=require('node:http'),fs=require('node:fs');
+const root=process.cwd();
+const server=http.createServer((req,res)=>{
+ const pathname=new URL(req.url,'http://localhost').pathname;
+ const f=path.resolve(root,'.'+(pathname==='/'?'/index.html':pathname));
+ if(!f.startsWith(root+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()){res.statusCode=404;return res.end()}
+ const types={'.html':'text/html; charset=utf-8','.js':'application/javascript','.mjs':'application/javascript','.svg':'image/svg+xml','.json':'application/json','.webmanifest':'application/manifest+json'};
+ res.setHeader('Content-Type',types[path.extname(f)]||'application/octet-stream');fs.createReadStream(f).pipe(res);
+});
 const ID='frac_division';
 const gcd=(x,y)=>{x=x<0n?-x:x;y=y<0n?-y:y;while(y){[x,y]=[y,x%y]}return x};
 function r(n,d=1n){n=BigInt(n);d=BigInt(d);assert(d>0n);const g=gcd(n,d);return {n:n/g,d:d/g}}
@@ -72,11 +82,12 @@ function visual(q){
  return true;
 }
 (async()=>{
+ await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
  const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
  try{
   const page=await browser.newPage({viewport:{width:390,height:844}}),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  await page.goto('file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
+  await page.goto('http://127.0.0.1:'+server.address().port+'/index.html',{waitUntil:'domcontentloaded'});await ready(page);
   const out=await page.evaluate(id=>{
    let seed=2026111530;Math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
    const read=(html,stripSvg=false)=>{
@@ -150,5 +161,5 @@ function visual(q){
   console.log('G5_SEQUENTIAL_PARAGRAPH_30_PASS '+JSON.stringify({
    problems:out.rows.length,families:templates.size,illustrations:pictures,integers,
    fractions:nonIntegers,meanSteps:means}));
- }finally{await browser.close()}
+ }finally{await browser.close();await new Promise(ok=>server.close(ok))}
 })().catch(e=>{console.error('G5_SEQUENTIAL_PARAGRAPH_30_FAIL',e.stack||e);process.exit(1)});

@@ -23,6 +23,9 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Resolve the official GitHub Pages URL
         env:
           GH_TOKEN: ${{ github.token }}
@@ -33,12 +36,15 @@ jobs:
       - name: Validate current HTML/worker fingerprint and exact v166 release stamp
         run: |
           python3 audits/g7_stage12_sync_pwa.py --check
-          node -e 'const fs=require("node:fs");const html=fs.readFileSync("index.html","utf8"),sw=fs.readFileSync("sw.js","utf8");const version=/CACHE_NAME = "matkvest-iphone-v(\d+)"/.exec(sw)?.[1];const scripts=[...html.matchAll(/<script src="g5-[^"]+\.js\?v=(\d+)"/g)];if(!version||scripts.length!==19||scripts.some(x=>x[1]!==version))throw Error("Grade 5 script/worker version mismatch");console.log("G5_LIVE_SCRIPT_SW_SYNC_PASS",version,scripts.length);'
+          node -e 'const fs=require("node:fs");const html=require("./audits/v306_bootstrap_test_helpers.cjs").applicationHtml(fs.readFileSync("index.html","utf8")),sw=fs.readFileSync("sw.js","utf8");const version=/CACHE_NAME = "matkvest-iphone-v(\d+)"/.exec(sw)?.[1];const scripts=[...html.matchAll(/<script src="g5-[^"]+\.js\?v=(\d+)"/g)];if(!version||scripts.length!==19||scripts.some(x=>x[1]!==version))throw Error("Grade 5 script/worker version mismatch");console.log("G5_LIVE_SCRIPT_SW_SYNC_PASS",version,scripts.length);'
           node --check audits/pwa_v158_grade5_production_browser.cjs
           node --check audits/g5_sequential_paragraph30_browser_oracle.cjs
       - name: Install pinned browser runtime
         run: npm install --no-save --no-package-lock playwright@1.56.1
       - name: Validate actual deployed Pages HTML and Android-width Grade 5 refresh
         run: node audits/pwa_v158_grade5_production_browser.cjs
+      - name: Verify native quota recovery on the actual deployed origin
+        if: ${{ hashFiles('audits/v306_idb_frontend_runtime.js') != '' }}
+        run: node audits/v306_idb_frontend_browser.cjs
       - name: Rerun all 600 §30 divisions on real student-facing code
         run: node audits/g5_sequential_paragraph30_browser_oracle.cjs

@@ -1,10 +1,10 @@
-name: v306 IndexedDB migration candidate
+name: v306 IndexedDB materialized frontend verification
 on:
   push:
     branches: [fix/v306-indexeddb-quota-migration]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -12,33 +12,13 @@ jobs:
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: npm install --no-save --no-package-lock playwright@1.56.1
-      - run: node audits/v306_idb_migration_candidate_browser.cjs
-      - run: python3 audits/v306_build_idb_frontend.py
+      - run: echo "308c282a714d1f1e20d26d9cc91f73344599191a0ebe6c3320981f22674f2dbb  index.html" | sha256sum -c -
       - run: python3 audits/g7_stage12_sync_pwa.py --check
       - run: node audits/v306_idb_frontend_browser.cjs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: v306-idb-frontend-verified-candidate
-          path: |
-            index.html
-            sw.js
-          if-no-files-found: error
-      - name: Materialize verified frontend on candidate branch
-        if: github.ref == 'refs/heads/fix/v306-indexeddb-quota-migration' && github.event_name == 'push'
-        shell: bash
-        env:
-          EXPECTED_INDEX_SHA256: 308c282a714d1f1e20d26d9cc91f73344599191a0ebe6c3320981f22674f2dbb
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          echo "$EXPECTED_INDEX_SHA256  index.html" | sha256sum -c -
-          grep -F "const APP_BUILD_HASH = \"$EXPECTED_INDEX_SHA256\";" sw.js
-          git add -- index.html sw.js
-          test "$(git diff --cached --name-only)" = "$(printf 'index.html\nsw.js')"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Materialize browser-verified v306 IndexedDB frontend"
-          git push origin HEAD:refs/heads/fix/v306-indexeddb-quota-migration
-          git rev-parse HEAD
+      - run: node audits/stage28_offline_pwa_browser.cjs
+      - run: node audits/g5_sequential_paragraph30_browser_oracle.cjs

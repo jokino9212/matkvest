@@ -6,6 +6,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const root=process.cwd();
+const {ready}=require('./v306_bootstrap_test_helpers.cjs');
 const swText=fs.readFileSync(path.join(root,'sw.js'),'utf8');
 const cacheName=swText.match(/const CACHE_NAME\s*=\s*"([^"]+)"/)?.[1];
 const buildHash=swText.match(/const APP_BUILD_HASH\s*=\s*"([a-f0-9]{64})"/)?.[1];
@@ -33,7 +34,7 @@ async function main(){
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   try{
-   await page.goto(origin,{waitUntil:'domcontentloaded'});
+   await page.goto(origin,{waitUntil:'domcontentloaded'});await ready(page);
    const online=await page.evaluate(async()=>{
     await navigator.serviceWorker.ready;
     const reg=await navigator.serviceWorker.getRegistration();
@@ -42,15 +43,16 @@ async function main(){
     return {controlled:!!navigator.serviceWorker.controller,active:!!reg?.active,
       cacheKeys:keys,online:navigator.onLine,swUrl:reg?.active?.scriptURL};
    });
-   await page.reload({waitUntil:'domcontentloaded'});
+   await page.reload({waitUntil:'domcontentloaded'});await ready(page);
    await page.evaluate(()=>{
     if(!navigator.serviceWorker.controller)throw Error('Uncontrolled after reload');
     openProfiles();document.getElementById('newProfileName').value='Офлайн ученик';createProfile();
     state.xp=75;state.coins=97;persistSilently();
    });
+   await ready(page);
    const offlineCache=await page.evaluate(async()=>({caches:await caches.keys(),controller:!!navigator.serviceWorker.controller}));
    await context.setOffline(true);
-   await page.reload({waitUntil:'domcontentloaded',timeout:15000});
+   await page.reload({waitUntil:'domcontentloaded',timeout:15000});await ready(page);
    const offline=await page.evaluate(()=>{
      openGrade(6);
      const grade=currentGrade;

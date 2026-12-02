@@ -4,10 +4,11 @@ const {chromium}=require('playwright');
 const {createHash}=require('node:crypto'),{execFileSync}=require('node:child_process');
 (async()=>{
  const root=process.cwd(), types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.webp':'image/webp','.css':'text/css'};
- const legacy=Object.fromEntries(['index.html','sw.js'].map(file=>[file,execFileSync('git',['show','HEAD:'+file],{maxBuffer:24*1024*1024})]));
+ const legacy=Object.fromEntries(['index.html','sw.js'].map(file=>[file,execFileSync('git',['show','0f26a4911b1632a9f15ef2e84aacf2078dcb2948:'+file],{maxBuffer:24*1024*1024})]));
  const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
  const expectedHash=sha(fs.readFileSync(path.join(root,'index.html'))),oldHash=sha(legacy['index.html']);
  assert.notEqual(expectedHash,oldHash,'CI must test materialized frontend against old worker');
+ const live=process.env.MATKVEST_PAGES_URL;
  let serveLegacy=true;
  const server=http.createServer((req,res)=>{
   const p=new URL(req.url,'http://localhost').pathname;
@@ -20,11 +21,13 @@ const {createHash}=require('node:crypto'),{execFileSync}=require('node:child_pro
  await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
  const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
  try{
-  const origin='http://127.0.0.1:'+server.address().port,ctx=await browser.newContext(),page=await ctx.newPage(),errors=[];
+  const origin=live?live.replace(/\/$/,''):'http://127.0.0.1:'+server.address().port,ctx=await browser.newContext(),page=await ctx.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(String(e)));
   const warnings=[];page.on('console',m=>{if(/InvalidStateError/.test(m.text()))warnings.push(m.text())});
+  if(live)await page.route(origin+'/seed',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><title>synthetic seed</title>'}));
   await page.goto(origin+'/seed');
   async function controllerHash(){return page.evaluate(async()=>{const c=navigator.serviceWorker.controller;if(!c)return null;return new Promise((ok,bad)=>{const channel=new MessageChannel(),timer=setTimeout(()=>bad(Error('Worker hash response timeout')),5000);channel.port1.onmessage=e=>{clearTimeout(timer);ok(e.data.hash)};c.postMessage({type:'MK306_QUOTA_BUILD'},[channel.port2])})})}
+  if(!live){
   await page.evaluate(async()=>{await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});await navigator.serviceWorker.ready});
   await page.waitForFunction(()=>navigator.serviceWorker.controller?.state==='activated',{},{timeout:90000});
   assert.equal(await controllerHash(),oldHash);
@@ -40,6 +43,7 @@ const {createHash}=require('node:crypto'),{execFileSync}=require('node:child_pro
   assert.equal(actualHash,expectedHash,'updated worker must actually control the page');
   assert.equal(await controllerHash(),expectedHash);
   console.log('PASS real old-to-new Service Worker activation, verified controller build hash');
+  }
   const native=await page.evaluate(()=>{
    const a={profileId:'synthetic-a',mk305StorageGeneration:'gen-a',coins:150000,xp:100000,solved:7,courseProgress:{},questionHistory:{},inventory:{stickers:['st_pi']},fixture:'x'.repeat(1500000)};
    const b={profileId:'synthetic-b',mk305StorageGeneration:'gen-b',coins:777,xp:20,solved:3};
@@ -58,6 +62,7 @@ const {createHash}=require('node:crypto'),{execFileSync}=require('node:child_pro
    assert.equal(await page.locator('#mk306-idb-failure').count(),0);
   }
   await page.goto(origin+'/index.html',{waitUntil:'domcontentloaded'});await ready();
+  if(live){await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>null));await page.waitForFunction(()=>navigator.serviceWorker.controller?.state==='activated',{},{timeout:90000});assert.equal(await controllerHash(),expectedHash);console.log('PASS deployed Service Worker hash')}
   let before=await page.evaluate(async()=>{
    const p=JSON.parse((await mk306Runtime.readVerifiedLive()).rows.find(x=>x.key==='mq4_v305_authority').raw).profiles;
    return {coins:p.A.coins,b:p.B.coins,solved:p.A.solved,achievementCoins:ACHIEVEMENTS.filter(a=>p.A.achievementUnlocks?.[a.id]?.rewardGranted).reduce((n,a)=>n+Number(a.reward?.coins||0),0),spent:p.A.shopStats.spent,purchases:p.A.shopStats.purchases,original:JSON.stringify(mk306Runtime.original().map(x=>[x.key,x.raw]).sort())};
