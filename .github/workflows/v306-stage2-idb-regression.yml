@@ -6,6 +6,7 @@ on:
       - 'audits/v306_stage2_special_browser.cjs'
       - 'audits/v306_stage2_checkpoint.md'
       - '.github/workflows/v306-stage2-special.yml'
+      - '.github/workflows/v306-stage2-pin.yml'
       - '.github/workflows/v306-stage2-idb-regression.yml'
   workflow_dispatch:
 permissions:

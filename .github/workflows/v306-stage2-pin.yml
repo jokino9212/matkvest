@@ -1,0 +1,47 @@
+name: v306 stage 2 pin verified frontend
+on:
+  push:
+    branches: [fix/v306-stage2-idb-regression]
+    paths: ['.github/workflows/v306-stage2-pin.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  pin:
+    if: github.ref == 'refs/heads/fix/v306-stage2-idb-regression'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch exact accepted artifact without re-running learning tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run view 46909941387 --json conclusion,headSha --jq 'select(.conclusion=="success" and .headSha=="5c14df622357b270f8b21f451239592efcd4cfa2") | .headSha' | grep -Fx '5c14df622357b270f8b21f451239592efcd4cfa2'
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/15621476221 --jq '.workflow_run.id' | grep -Fx 46909941387
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/15621476221/zip > "$RUNNER_TEMP/accepted.zip"
+          echo "084e4860671e6c6db373e760ee922aa159da45a310290d109a3fa5304709cdf3  $RUNNER_TEMP/accepted.zip" | sha256sum -c
+          python3 - <<'PY'
+          import zipfile, os, pathlib, hashlib
+          expected={'index.html':'79dcf860381e156f11e9afa56932f1f83e3d8b35653b3d11e904d08ee6647ce5','sw.js':'d05a0b98582ecd1ffbbf4ff23d36ac953d39e38ac18da2d6dc81b8c005db718f','g8-textbook.js':'a2f0fcb535ad692300442ede3b1d76d5120057ff790efbfcb5644f9c2dd3555c'}
+          with zipfile.ZipFile(pathlib.Path(os.environ['RUNNER_TEMP'])/'accepted.zip') as z:
+              assert sorted(z.namelist())==sorted(expected)
+              data={p:z.read(p) for p in expected}
+              for p,b in data.items(): assert hashlib.sha256(b).hexdigest()==expected[p],p
+              for p,b in data.items(): pathlib.Path(p).write_bytes(b)
+          PY
+          python3 audits/g7_stage12_sync_pwa.py --check
+      - name: Pin in the working branch only
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/fix/v306-stage2-idb-regression
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" = "$GITHUB_SHA"
+          git add -- index.html sw.js g8-textbook.js
+          test "$(git diff --cached --name-only | sort | tr '\n' ' ')" = "g8-textbook.js index.html sw.js "
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Pin exact accepted v30603 frontend from stage 2 CI 46909941387"
+          git push origin HEAD:refs/heads/fix/v306-stage2-idb-regression
+          echo "STAGE2_PINNED_HEAD $(git rev-parse HEAD)"
