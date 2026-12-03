@@ -1,8 +1,10 @@
 'use strict';
-const {readFile} = require('node:fs/promises');
+const {readFile, mkdtemp, rm} = require('node:fs/promises');
+const {tmpdir} = require('node:os');
+const {join} = require('node:path');
 const {createServer} = require('node:http');
 const {extname, resolve, sep} = require('node:path');
-const {chromium} = require('playwright');
+const {chromium,firefox,webkit} = require('playwright');
 
 const root = resolve(__dirname, '..');
 const prefix = '/matkvest/';
@@ -17,7 +19,9 @@ const mime = {
 };
 
 async function withMatkvestBrowser(run) {
+  let originAvailable = true;
   const server = createServer(async (request, response) => {
+    if (!originAvailable) { request.socket.destroy(); return; }
     try {
       const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
       if (!pathname.startsWith(prefix)) return response.writeHead(404).end();
@@ -36,19 +40,29 @@ async function withMatkvestBrowser(run) {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
+  let firefoxHome;
   try {
-    const browser = await chromium.launch({
-      headless: true,
-      executablePath: process.env.MATKVEST_CHROMIUM || undefined,
-      args: ['--no-sandbox'],
-    });
+    const engine=process.env.MATKVEST_BROWSER||'chromium';
+    const type={chromium,firefox,webkit}[engine];
+    if(!type)throw Error('Unknown browser engine '+engine);
+    // Firefox rejects a root process with a HOME owned by a different user in CI.
+    // Use a private, process-owned home without relaxing its sandbox settings.
+    if(engine==='firefox') firefoxHome=await mkdtemp(join(tmpdir(),'matkvest-firefox-home-'));
+    const browser=await type.launch({headless:true,...(engine==='chromium'?{executablePath:process.env.MATKVEST_CHROMIUM||undefined,args:['--no-sandbox']}:engine==='firefox'?{env:{...process.env,HOME:firefoxHome}}:{})});
     try {
-      await run(browser, 'http://127.0.0.1:' + server.address().port + prefix);
+      const network = {
+        setAvailable(value) {
+          originAvailable = Boolean(value);
+          if (!originAvailable) server.closeAllConnections();
+        },
+      };
+      await run(browser, 'http://127.0.0.1:' + server.address().port + prefix, network);
     } finally {
       await browser.close();
     }
   } finally {
     await new Promise(resolve => server.close(resolve));
+    if(firefoxHome) await rm(firefoxHome,{recursive:true,force:true});
   }
 }
 

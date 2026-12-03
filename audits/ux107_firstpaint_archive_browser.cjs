@@ -1,10 +1,11 @@
 'use strict';
+const {gotoApp,reloadApp,applicationHtml}=require('./v306_test_navigation.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {chromium}=require('playwright');
-const html=fs.readFileSync('index.html','utf8'),sw=fs.readFileSync('sw.js','utf8');
+const rawHtml=fs.readFileSync('index.html','utf8'),html=applicationHtml(rawHtml),sw=fs.readFileSync('sw.js','utf8');
 const cacheVersion=Number(sw.match(/const CACHE_NAME = "matkvest-iphone-v(\d+)";/)?.[1]);
 assert(Number.isInteger(cacheVersion)&&cacheVersion>=107,'First-paint and archive regression requires PWA v107 or newer');
-assert(sw.includes(crypto.createHash('sha256').update(html).digest('hex')));
+assert(sw.includes(crypto.createHash('sha256').update(rawHtml).digest('hex')));
 const head=html.indexOf('</head>'),catalog=html.indexOf('const SHOP_CATALOG='),render=html.indexOf('function openShop(');
 assert(head>0&&catalog>head&&render>catalog);
 for(const id of ['mk-ux106-profile-badge-sizes','mk-ux103-pet-style','mk-ux105-pet-art-style'])
@@ -23,7 +24,7 @@ const output='audits/ux107_firstpaint_archive_output';fs.mkdirSync(output,{recur
   const context=await browser.newContext({viewport:{width,height:880},isMobile:width<500,hasTouch:width<500});
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  await page.goto('file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
+  await gotoApp(page,'file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
   const initial=await page.evaluate(({original,ids})=>{
    const p=SHOP_CATALOG.pets;
    return {length:p.length,
@@ -51,7 +52,7 @@ const output='audits/ux107_firstpaint_archive_output';fs.mkdirSync(output,{recur
   assert.equal(seed.coins,620);
   assert.equal(seed.purchased.paidPrice,390);
   for(let attempt=0;attempt<3;attempt++){
-   await page.reload({waitUntil:'domcontentloaded'});
+   await reloadApp(page,{waitUntil:'domcontentloaded'});
    const inspect=await page.evaluate(()=>{
     const pet=SHOP_CATALOG.pets.find(x=>x.id==='pet_cat');
     const newPet=SHOP_CATALOG.pets.find(x=>x.id==='pet_axolotl');
@@ -72,16 +73,17 @@ const output='audits/ux107_firstpaint_archive_output';fs.mkdirSync(output,{recur
   await page.evaluate(()=>{openCollection();mk873CollectionSwitch('archive')});
   const archive=await page.evaluate(()=>{
    const node=document.querySelector('#mk872CollectionContent');
-   return {text:node?.textContent||'',action:!!node?.querySelector('.mk-ux107-old-pets button[onclick*="pet_cat"]'),
+   return {text:node?.textContent||'',action:[...node?.querySelectorAll('.mk-ux107-old-pets button')||[]].some(b=>/Продать/.test(b.textContent)),
     avatars:typeof mk873ArchiveRows==='function'};
   });
   assert(archive.avatars&&archive.text.includes('История старых питомцев')&&archive.text.includes('Кот'),
    'Original purchased pet missing from archive history '+JSON.stringify(archive));
   assert(archive.action,'Legacy pet sale button missing');
   await page.screenshot({path:output+'/legacy_archive_'+width+'.png',animations:'disabled'});
-  await page.evaluate(()=>mk865OpenSellDialog('pets','pet_cat'));
+  const saleButton=page.locator('#mk872CollectionContent .mk-ux107-old-pets').getByRole('button',{name:/Продать/}).first();
+  await saleButton.click();
   assert(await page.locator('#mk865SaleOverlay').getByText('Продать сейчас').count()>0,'Existing refund dialog missing');
-  await page.evaluate(()=>mk865SellItem('pets','pet_cat',0.4));
+  await page.evaluate(async()=>{await mk865SellItem('pets','pet_cat',0.4);return mk305FlushWrites()});
   const sold=await page.evaluate(()=>({coins:state.coins,inventory:state.inventory.pets.slice(),pet:state.equipped.pet,
    sales:state.saleHistory.filter(x=>x.type==='pets'&&x.id==='pet_cat').length}));
   assert.equal(sold.coins,776,'Not returning exactly 40% of 390 original paid coins');
@@ -89,7 +91,7 @@ const output='audits/ux107_firstpaint_archive_output';fs.mkdirSync(output,{recur
   assert.equal(sold.pet,'pet_none');assert.equal(sold.sales,1);
   await page.evaluate(()=>mk865SellItem('pets','pet_cat',0.4));
   assert.equal(await page.evaluate(()=>state.coins),776,'Double-credit old purchased pet');
-  await page.reload({waitUntil:'domcontentloaded'});
+  await reloadApp(page,{waitUntil:'domcontentloaded'});
   const persisted=await page.evaluate(()=>({coins:state.coins,pets:state.inventory.pets.slice(),
     history:state.saleHistory.filter(x=>x.type==='pets'&&x.id==='pet_cat').length}));
   assert.equal(persisted.coins,776);assert(!persisted.pets.includes('pet_cat'));assert.equal(persisted.history,1);

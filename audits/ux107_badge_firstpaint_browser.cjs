@@ -1,4 +1,5 @@
 'use strict';
+const {gotoApp,reloadApp,applicationHtml}=require('./v306_test_navigation.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {chromium}=require('playwright');
 const broken=process.argv.includes('--expect-broken');
@@ -24,7 +25,7 @@ try{
   if(broken&&width!==900)continue;
   const page=await browser.newPage({viewport:{width,height:900},isMobile:width<500,hasTouch:width<500});
   const jsErrors=[];page.on('pageerror',e=>jsErrors.push(e.message));
-  await page.goto('file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
+  await gotoApp(page,'file://'+path.resolve('index.html'),{waitUntil:'domcontentloaded'});
   const setup=await page.evaluate(()=>{
    const allBadges=SHOP_CATALOG.badges.map(x=>x.id);
    const allStickers=SHOP_CATALOG.stickers.map(x=>x.id);

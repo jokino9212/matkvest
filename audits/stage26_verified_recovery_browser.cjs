@@ -1,4 +1,5 @@
 'use strict';
+const {ready}=require('./v306_bootstrap_test_helpers.cjs');
 const assert=require('node:assert/strict');
 const {withMatkvestBrowser}=require('./matkvest_browser_harness.cjs');
 const {execFileSync}=require('node:child_process');
@@ -11,6 +12,7 @@ async function seedLegacy(page,url,seed){
  const result=await page.evaluate(seed);
  await page.unroute(oldRoute);
  await page.reload({waitUntil:'domcontentloaded'});
+ await ready(page);
  await page.evaluate(()=>mk305FlushWrites());
  return result;
 }

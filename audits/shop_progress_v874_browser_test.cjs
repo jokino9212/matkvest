@@ -1,4 +1,5 @@
 'use strict';
+const {gotoApp,reloadApp,applicationHtml}=require('./v306_test_navigation.cjs');
 const assert = require('node:assert/strict');
 const {withMatkvestBrowser} = require('./matkvest_browser_harness.cjs');
 
@@ -74,7 +75,7 @@ async function checkGrade4(page, course) {
   }, topic);
   await firstGroup.locator('.v71-progress-count', {hasText: 'Пройдено 1 из 6 тем'}).waitFor();
   assert.equal(await label.innerText(), 'Пройдено 1 из 6 тем');
-  await page.reload();
+  await reloadApp(page);
   await openGradeCourse(page, 4);
   assert.equal(await label.innerText(), 'Пройдено 1 из 6 тем');
 }
@@ -87,7 +88,7 @@ withMatkvestBrowser(async (browser, url) => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     try {
-      await page.goto(url, {waitUntil: 'domcontentloaded'});
+      await gotoApp(page,url, {waitUntil: 'domcontentloaded'});
       await checkStore(page, width);
       await page.evaluate(() => closeModal());
       const grades = {};

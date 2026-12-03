@@ -1,4 +1,5 @@
 'use strict';
+const {gotoApp,reloadApp}=require('./v306_test_navigation.cjs');
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
 const http = require('node:http');
@@ -13,6 +14,8 @@ const currentWorker = fs.readFileSync(path.join(stagingDir, 'sw.js'), 'utf8');
 const currentVersion = Number(currentWorker.match(/const CACHE_NAME = "matkvest-iphone-v(\d+)";/)?.[1]);
 assert(Number.isInteger(currentVersion)&&currentVersion>=107,'Upgrade target must be an approved PWA v107+');
 const CACHE_NEW = 'matkvest-iphone-v'+currentVersion;
+const currentHash=currentWorker.match(/const APP_BUILD_HASH\s*=\s*"([a-f0-9]{64})"/)?.[1];
+assert(currentHash,'Target build fingerprint missing');
 let activeDir = baselineDir;
 let server;
 
@@ -55,6 +58,40 @@ async function inspect(page) {
       names, petCount:SHOP_CATALOG.pets.length, oldPetIcon:SHOP_CATALOG.pets.find(x=>x.id==='pet_cat')?.icon||'', newPetIcon:SHOP_CATALOG.pets.find(x=>x.id==='pet_axolotl')?.icon||'', cacheController:!!navigator.serviceWorker.controller};
   });
 }
+// Cache creation precedes activation and the application's controllerchange reload.
+ // Read-only observation can cross that navigation; never retry the upgrade or
+ // seeded writes, and never retry a failed data assertion.
+async function inspectActivatedBuild(page) {
+ const deadline=Date.now()+90000;
+ let interrupted=0;
+ while(Date.now()<deadline){
+  try{
+   await page.waitForFunction(()=>window.mk306Runtime?.ready===true||window.mk306Runtime?.failed===true,null,{timeout:Math.max(1,deadline-Date.now())});
+   const observed=await page.evaluate(async expected=>{
+    if(window.mk306Runtime?.failed)throw Error('Target storage failed during upgrade');
+    const controller=navigator.serviceWorker.controller;
+    if(!controller||controller.state!=='activated')return false;
+    const hash=await new Promise(resolve=>{
+     const channel=new MessageChannel();
+     const timer=setTimeout(()=>{channel.port1.close();resolve(null)},1500);
+     channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data?.type==='MK306_QUOTA_BUILD'?e.data.hash:null)};
+     controller.postMessage({type:'MK306_QUOTA_BUILD'},[channel.port2]);
+    });
+    return hash===expected&&navigator.serviceWorker.controller===controller;
+   },currentHash);
+   if(observed){
+    const snapshot=await inspect(page);
+    if(interrupted)console.log('UPGRADE_READ_NAVIGATION_INTERRUPTS',interrupted);
+    return snapshot;
+   }
+  }catch(e){
+   if(!/Execution context was destroyed|Cannot find context with specified id/.test(String(e)))throw e;
+   interrupted++;
+  }
+  await new Promise(resolve=>setTimeout(resolve,100));
+ }
+ throw Error('Timed out waiting for activated exact build and ready storage');
+}
 async function scenario(browser, origin, width) {
   activeDir = baselineDir;
   const context = await browser.newContext({viewport:{width,height:780},
@@ -63,9 +100,9 @@ async function scenario(browser, origin, width) {
   const errors = [];
   page.on('pageerror', e => errors.push(String(e.message || e)));
   try {
-    await page.goto(origin,{waitUntil:'domcontentloaded'});
+    await gotoApp(page,origin,{waitUntil:'domcontentloaded'});
     await page.evaluate(() => navigator.serviceWorker.ready);
-    await page.reload({waitUntil:'domcontentloaded'});
+    await reloadApp(page,{waitUntil:'domcontentloaded'});
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     const seeded = await page.evaluate(() => {
       const a=ensureProfileIdentity({...EMPTY_STATE,xp:321,coins:789,
@@ -76,7 +113,7 @@ async function scenario(browser, origin, width) {
       localStorage.setItem('mq4',JSON.stringify(a));
       return {a:a.profileId,b:b.profileId};
     });
-    await page.reload({waitUntil:'domcontentloaded'});
+    await reloadApp(page,{waitUntil:'domcontentloaded'});
     const beforeDraft = await inspect(page);
     assert.equal(beforeDraft.current,'Релиз A');
     assert.equal(beforeDraft.xp,321);
@@ -103,8 +140,8 @@ async function scenario(browser, origin, width) {
     });
     await page.waitForFunction(async expected=> (await caches.keys()).includes(expected),CACHE_NEW,{timeout:90000});
     await page.waitForFunction(async()=> !(await caches.keys()).includes('matkvest-iphone-v106'),null,{timeout:90000});
-    await page.reload({waitUntil:'domcontentloaded'});
-    const online = await inspect(page);
+    await reloadApp(page,{waitUntil:'domcontentloaded'});
+    const online = await inspectActivatedBuild(page);
     assert.equal(online.current,'Релиз A');
     assert.equal(online.xp,321);
     assert.equal(online.coins,789);
@@ -123,8 +160,8 @@ async function scenario(browser, origin, width) {
     assert(online.newPetIcon.includes('assets/source/pets/pet_axolotl.webp'),'New pet missing on upgrade');
     // Repeated reloads at the same origin must not revert original pet artwork.
     for(let count=0;count<3;count++){
-      await page.reload({waitUntil:'domcontentloaded'});
-      const current=await inspect(page);
+      await reloadApp(page,{waitUntil:'domcontentloaded'});
+      const current=await inspectActivatedBuild(page);
       assert.equal(current.petCount,31,'Pet vanished on reload '+count);
       assert(current.oldPetIcon.includes('assets/source/pets/pet_cat.webp'),'Reload returned old art '+count);
       assert(current.newPetIcon.includes('assets/source/pets/pet_axolotl.webp'),'Reload returned stale shop '+count);
@@ -134,8 +171,8 @@ async function scenario(browser, origin, width) {
     }
 
     await context.setOffline(true);
-    await page.reload({waitUntil:'domcontentloaded',timeout:20000});
-    const offline = await inspect(page);
+    await reloadApp(page,{waitUntil:'domcontentloaded',timeout:20000});
+    const offline = await inspectActivatedBuild(page);
     assert.equal(offline.current,online.current);
     assert.equal(offline.xp,online.xp);
     assert.equal(offline.coins,online.coins);

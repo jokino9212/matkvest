@@ -1,4 +1,11 @@
 'use strict';
+const {gotoApp,reloadApp}=require('./v306_test_navigation.cjs');
+const {ready}=require('./v306_bootstrap_test_helpers.cjs');
+async function profileAction(page,name,create=false){
+ await page.evaluate(({name,create})=>{openProfiles();if(create){document.getElementById('newProfileName').value=name;createProfile()}else selectProfile(window._profileNames.indexOf(name))},{name,create});
+ await page.waitForFunction(name=>window.mk306Runtime?.ready&&currentProfile===name&&mk854Route().screen!=='profiles'&&!overlay.classList.contains('show'),name,{timeout:15000});
+ await ready(page);
+}
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const {chromium}=require('playwright');
@@ -9,22 +16,15 @@ async function main(){
  let fails=0;
  try{
   for(const width of [320,390,768]){
-   const context=await browser.newContext({viewport:{width,height:780},isMobile:width<500,hasTouch:width<500});
+   const context=await browser.newContext({viewport:{width,height:780},isMobile:width<500,hasTouch:width<500,serviceWorkers:'block'});
    const page=await context.newPage(),errors=[];
    page.on('pageerror',e=>errors.push(String(e.message||e)));
    try{
-    await page.goto(FILE,{waitUntil:'domcontentloaded'});
-    await page.evaluate(()=>{
-      openProfiles();
-      document.getElementById('newProfileName').value='Ученик A';
-      createProfile();
-      openProfiles();
-      document.getElementById('newProfileName').value='Ученик B';
-      createProfile();
-      openProfiles();
-      selectProfile(window._profileNames.indexOf('Ученик A'));
-    });
-    await page.reload({waitUntil:'domcontentloaded'});
+    await gotoApp(page,FILE,{waitUntil:'domcontentloaded'});
+    await profileAction(page,'Ученик A',true);
+    await profileAction(page,'Ученик B',true);
+    await profileAction(page,'Ученик A');
+    await reloadApp(page,{waitUntil:'domcontentloaded'});
     await page.waitForTimeout(100);
     const a=await page.evaluate(()=>{
       state.xp=107;state.coins=203;
@@ -54,14 +54,11 @@ async function main(){
     assert(locked.current.dialog,'Switch did not prompt active-attempt protection: '+JSON.stringify(locked));
     assert.equal(locked.current.name,a.name,'Switch changed profile with active attempt');
     assert.equal(locked.after.attempt,a.attempt,'Switch lost running attempt');
-    await page.reload({waitUntil:'domcontentloaded'});
+    await reloadApp(page,{waitUntil:'domcontentloaded'});
     await page.waitForTimeout(80);
+    await page.evaluate(()=>{const dlg=document.querySelector('.mk872-training-dialog');if(dlg)[...dlg.querySelectorAll('button')].find(b=>b.textContent.includes('Позже'))?.click()});
+    await profileAction(page,'Ученик B');
     const b=await page.evaluate(()=>{
-      const dlg=document.querySelector('.mk872-training-dialog');
-      if(dlg){const later=[...dlg.querySelectorAll('button')].find(b=>b.textContent.includes('Позже'));later?.click()}
-      openProfiles();
-      const names=window._profileNames;
-      selectProfile(names.indexOf('Ученик B'));
       if(currentProfile!=='Ученик B')throw Error('Could not switch to B');
       if(mk872ReadDraft())throw Error('Profile A draft leaked into B');
       state.xp=333;state.coins=777;
@@ -81,12 +78,11 @@ async function main(){
     assert.notEqual(a.id,b.id,'Two students share same profile ID');
     assert.notEqual(a.storageKey,b.storageKey,'Draft localStorage keys collided');
     assert.notEqual(a.attempt,b.attempt,'Two students share attempt ID');
-    await page.reload({waitUntil:'domcontentloaded'});
+    await reloadApp(page,{waitUntil:'domcontentloaded'});
     await page.waitForTimeout(80);
+    await page.evaluate(()=>{const dialog=document.querySelector('.mk872-training-dialog');if(dialog)[...dialog.querySelectorAll('button')].find(b=>b.textContent.includes('Позже'))?.click()});
+    await profileAction(page,'Ученик A');
     const aReturn=await page.evaluate(()=>{
-      const dialog=document.querySelector('.mk872-training-dialog');
-      if(dialog)[...dialog.querySelectorAll('button')].find(b=>b.textContent.includes('Позже'))?.click();
-      openProfiles();selectProfile(window._profileNames.indexOf('Ученик A'));
       const d=mk872ReadDraft();
       return {name:currentProfile,id:mk872ProfileId(),draft:d?.attemptId,
        xp:state.xp,coins:state.coins,best:progressFor('g7:rational_numbers_forms').best[0],
@@ -111,12 +107,11 @@ async function main(){
     assert.equal(restoredA.done,a.done,'Restored A wrong progress');
     if(a.input!==undefined)assert.equal(restoredA.input,a.input,'Restored A wrong input');
     // Another reload, then switching back to B must load only B's data/draft.
-    await page.reload({waitUntil:'domcontentloaded'});
+    await reloadApp(page,{waitUntil:'domcontentloaded'});
     await page.waitForTimeout(80);
+    await page.evaluate(()=>{const dialog=document.querySelector('.mk872-training-dialog');if(dialog)[...dialog.querySelectorAll('button')].find(b=>b.textContent.includes('Позже'))?.click()});
+    await profileAction(page,'Ученик B');
     const bReturn=await page.evaluate(()=>{
-      const dialog=document.querySelector('.mk872-training-dialog');
-      if(dialog)[...dialog.querySelectorAll('button')].find(b=>b.textContent.includes('Позже'))?.click();
-      openProfiles();selectProfile(window._profileNames.indexOf('Ученик B'));
       const d=mk872ReadDraft();
       return {name:currentProfile,id:mk872ProfileId(),draft:d?.attemptId,
         xp:state.xp,coins:state.coins,best:progressFor('g7:rational_numbers_forms').best[0],

@@ -1,4 +1,5 @@
 'use strict';
+const {gotoApp,reloadApp,applicationHtml}=require('./v306_test_navigation.cjs');
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const path=require('node:path');
@@ -9,7 +10,7 @@ async function runScenario(browser,width,name,scenario){
  const page=await context.newPage();
  const errors=[]; page.on('pageerror',e=>errors.push(String(e.message||e)));
  try{
-  await page.goto(file,{waitUntil:'domcontentloaded'});
+  await gotoApp(page,file,{waitUntil:'domcontentloaded'});
   const state=await scenario(page);
   if(errors.length)throw Error('Page errors: '+errors.slice(0,6).join(' | '));
   console.log('PASS_STAGE24',JSON.stringify({width,name,...state}));
@@ -54,7 +55,7 @@ async function restoredCompletion(page){
  });
  assert(started.draftSaved,'Draft not saved');
  assert.equal(started.draftId,started.id);
- await page.reload({waitUntil:'domcontentloaded'});
+ await reloadApp(page,{waitUntil:'domcontentloaded'});
  const report=await page.evaluate((started)=>{
    const d=mk872ReadDraft();
    if(!d)throw Error('Draft missing after reload');
@@ -98,7 +99,7 @@ async function restoredCompletion(page){
  assert.equal(report.repeated.xp,report.finalized.xp,'Repeated finish awarded extra XP');
  assert.equal(report.repeated.coins,report.finalized.coins,'Repeated finish awarded extra coins');
  assert(!report.draftLeft,'Finished attempt draft was not cleared');
- await page.reload({waitUntil:'domcontentloaded'});
+ await reloadApp(page,{waitUntil:'domcontentloaded'});
  const afterReload=await page.evaluate(id=>({
   history:(state.attemptHistory||[]).filter(x=>x.id===id).length,
   draft:!!mk872ReadDraft(),active:state.activeAttempt?.id||null,
@@ -141,7 +142,7 @@ async function exitConfirmation(page){
   'Exit kept active draft/session '+JSON.stringify(exited));
  assert.equal(exited.xp,initialized.xp,'Exiting awarded XP');
  assert.equal(exited.coins,initialized.coins,'Exiting awarded coins');
- await page.reload({waitUntil:'domcontentloaded'});
+ await reloadApp(page,{waitUntil:'domcontentloaded'});
  const reloaded=await page.evaluate(()=>({draft:!!mk872ReadDraft(),
   dialog:!!document.querySelector('.mk872-training-dialog'),active:state.activeAttempt?.id||null}));
  assert(!reloaded.draft&&!reloaded.active,'Exit draft returned after reload');
