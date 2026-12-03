@@ -1,20 +1,25 @@
 'use strict';
 const assert=require('node:assert/strict'),{chromium}=require('playwright'),{createServer}=require('node:http'),{readFile}=require('node:fs/promises'),{resolve,sep,extname}=require('node:path');
 const {mkdirSync,writeFileSync}=require('node:fs');
+const {createHash}=require('node:crypto');
 const root=resolve(__dirname,'..'),types={'.html':'text/html; charset=utf-8','.css':'text/css','.mjs':'text/javascript','.js':'text/javascript','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.webmanifest':'application/manifest+json'};
 (async()=>{
+ const build=createHash('sha256').update(await readFile(resolve(root,'v306-fixture/index.html'))).digest('hex');
+ const pins={'7e6e2b8de44e1eb4888b34f012288c32e24643eafe9c350fe79e9881935cb318':'6eb9b1d12cc49d6c91fe444f531192855022ff3d','20dee547e85788b809b0cb377ded1e189ca09d60e1a5e989116c75b48975f9bd':'e4fed498d57059d41d2434188f980693a8d08094'};
+ assert(Object.hasOwn(pins,build),'Unpinned v306 fixture');
  const server=createServer(async(req,res)=>{try{const path=resolve(root,'.'+decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname));if(!path.startsWith(root+sep))return res.writeHead(404).end();res.writeHead(200,{'Content-Type':types[extname(path)]||'application/octet-stream','Cache-Control':'no-store'}).end(await readFile(path));}catch(e){if(!res.headersSent)res.writeHead(404);res.end()}});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
  try{
   const fixture=await browser.newContext({serviceWorkers:'block'}),source=await fixture.newPage();
   await source.goto(origin+'/v306-fixture/index.html',{waitUntil:'domcontentloaded'});
   await source.waitForFunction(()=>typeof makeBackup==='function'&&typeof mk305FlushWrites==='function');
+  assert(await source.evaluate(async()=>window.mk306Runtime?!mk306Runtime.failed&&await mk306Runtime.flush():true));
   const inventory=await source.evaluate(()=>Object.fromEntries(Object.entries(SHOP_CATALOG).map(([category,items])=>[category,items.map(item=>({id:item.id,name:item.name??item.title??null,price:item.price??null,rewardOnly:!!item.rewardOnly}))])));
   assert.equal(inventory.avatars.length,65);assert.equal(inventory.pets.length,31);assert.equal(inventory.badges.length,50);assert.equal(inventory.stickers.length,40);
   assert.equal(inventory.avatars.filter(x=>x.id==='avatar_clash_king').length,1);
   const ids=Object.values(inventory).flat().map(x=>x.id);assert.equal(new Set(ids).size,ids.length);
   const out=resolve(root,'v307-public-fixtures');mkdirSync(out,{recursive:true});
-  writeFileSync(resolve(out,'catalog-v306.json'),JSON.stringify({build:'v306',runtime:'6eb9b1d12cc49d6c91fe444f531192855022ff3d',html_sha256:'7e6e2b8de44e1eb4888b34f012288c32e24643eafe9c350fe79e9881935cb318',inventory},null,2));
+  writeFileSync(resolve(out,'catalog-v306.json'),JSON.stringify({build:'v306',runtime:pins[build],html_sha256:build,inventory},null,2));
    const policy=await source.evaluate(build=>{
     const categories=['avatars','frames','pets','stickers','titles','backgrounds','badges','accessories','nicknameStyles','effects'];
     const defaults=new Set(['av_default','fr_none','pet_none','title_none','bg_none','acc_none','fx_none']);
@@ -35,7 +40,7 @@ const root=resolve(__dirname,'..'),types={'.html':'text/html; charset=utf-8','.c
      }
     }finally{shopRarityFilter=oldFilter}
     return {build,items,pools:Object.fromEntries(rarities.map(r=>[r,mk861ChestEntries(r).map(x=>x.item.id)])),rates:Object.fromEntries(rarities.map(r=>[r,Math.round(MK861_CHEST_RATES[r]*10000)])),compensation:{...MK861_CHEST_COMPENSATION},chest_price:MK861_CHEST_PRICE,epic_misses:MK861_EPIC_PLUS_MISSES_BEFORE_GUARANTEE,legendary_misses:MK861_LEGENDARY_MISSES_BEFORE_GUARANTEE,level_linear:MK859_LEVEL_CURVE.linear,level_quadratic:MK859_LEVEL_CURVE.quadratic,refund_now:Math.round(MK865_REFUND_NOW*100),refund_training:Math.round(MK865_REFUND_TRAINING*100),mission_correct:MK865_REQUIRED_CORRECT,collector_stickers:purchasableStickerItems().map(x=>x.id),chest_xp:{...MK305_CHEST_XP},refund_chest:50,history_limit:MK861_CHEST_HISTORY_LIMIT};
-   },'7e6e2b8de44e1eb4888b34f012288c32e24643eafe9c350fe79e9881935cb318');
+   },build);
 
   assert.equal(policy.items.length,262);
   assert.deepEqual(policy.chest_xp,{rare:60,epic:40,legendary:20});
@@ -84,10 +89,10 @@ const root=resolve(__dirname,'..'),types={'.html':'text/html; charset=utf-8','.c
       if(i===2){const sold=SHOP_CATALOG.pets.find(x=>x.id==='pet_cat');if(!sold)throw Error('Missing known sale fixture');state.inventory.pets=state.inventory.pets.filter(id=>id!==sold.id);state.acquisitionMetadata['pets:'+sold.id]={purchaseTimestamp:1000,soldTimestamp:2000,paidPrice:100};}
       save();await mk305FlushWrites();
     }
-    return makeBackup('all');
+    return typeof mk306MakeVerifiedBackup==='function'?await mk306MakeVerifiedBackup('all'):makeBackup('all');
   });
   assert.equal(actual.scope,'all');const names=Object.keys(actual.profiles);assert.equal(names.length,5);assert.equal(new Set(Object.values(actual.profiles).map(p=>p.profileId)).size,5);const name=names[0];assert(actual.profiles[name].profileId.startsWith('student_'));
-  const subset=keys=>({...actual,currentProfile:keys[0],profiles:Object.fromEntries(keys.map(k=>[k,actual.profiles[k]]))});
+  const subset=keys=>({...actual,currentProfile:keys[0],profiles:Object.fromEntries(keys.map(k=>[k,actual.profiles[k]])),...(Array.isArray(actual.drafts)?{drafts:actual.drafts.filter(row=>keys.some(k=>actual.profiles[k].profileId===JSON.parse(row.raw).profileId))}:{})});
   const pc=subset(names.slice(0,3)),laptop=subset([names[0],...names.slice(3)]);
   const diverged=structuredClone(laptop);diverged.profiles[name].coins+=1;await fixture.close();
   // Only synthetic fixture bytes, created inside the browser from the pinned runtime.
