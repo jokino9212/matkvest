@@ -5,7 +5,12 @@ function path(channel){return enabled?'/audits/fixtures/v307_encrypted_journals.
 async function prepare(context){
  if(enabled)await context.addInitScript({content:'Object.defineProperty(window,"__mkR13JournalSyntheticKey",{value:'+JSON.stringify(Array.from(randomBytes(32)))+',configurable:true})'});
 }
-async function ready(page){if(enabled)await page.getByText('TEST READY',{exact:true}).waitFor()}
+async function ready(page){
+ if(!enabled)return;
+ const status=page.locator('#audit-status');
+ await page.waitForFunction(()=>/^TEST (?:READY|FAILED)/.test(document.querySelector('#audit-status')?.textContent||''));
+ assert.equal(await status.textContent(),'TEST READY');
+}
 async function check(page,channel,pending){
  if(!enabled)return null;
  const result=await page.evaluate(async({channel})=>{

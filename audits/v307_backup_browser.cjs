@@ -75,7 +75,7 @@ const root=resolve(__dirname,'..'),types={'.html':'text/html; charset=utf-8','.c
   assert.equal(artwork.length,262);
   const target=resolve(root,'integrations/v307');
   await source.locator('#mk307-art-grid').screenshot({path:resolve(target,'shop_art_generated.png'),animations:'disabled'});
-  writeFileSync(resolve(target,'shop_art_generated.json'),JSON.stringify(artwork));
+  writeFileSync(resolve(target,'shop_art_generated.json'),JSON.stringify(artwork.map(row=>({...row,source_build:build}))));
   writeFileSync(resolve(target,'shop_art_generated.css'),'.v307-art{display:inline-block;width:96px;height:96px;background-image:url("./shop_art_generated.png");background-repeat:no-repeat;flex-shrink:0;border-radius:12px;vertical-align:middle}'+artwork.map(a=>'.v307-art-'+a.index+'{background-position:-'+(a.index%10*96)+'px -'+(Math.floor(a.index/10)*96)+'px}').join('\n'));
   await source.evaluate(()=>document.getElementById('mk307-art-grid').remove());
   console.log('PASS_V307_PINNED_SHOP_ART',artwork.length);
