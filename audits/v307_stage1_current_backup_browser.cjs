@@ -3,13 +3,15 @@
 const assert=require('node:assert/strict'),http=require('node:http'),path=require('node:path'),fs=require('node:fs/promises');
 const {chromium}=require('playwright');
 const root=path.resolve('v306-fixture');
+const reviewFiles=new Set(['backup_review.html','backup_review.mjs','backup_review.css','backup_preflight.mjs','legacy_hold.mjs'].map(n=>'/integrations/v307/'+n));
 const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript','.mjs':'application/javascript','.json':'application/json','.webmanifest':'application/manifest+json','.css':'text/css','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png'};
 (async()=>{
  const {analyzeV306Backups:analyze}=await import('../integrations/v307/backup_preflight.mjs');
  const server=http.createServer(async(req,res)=>{
   try{const u=new URL(req.url,'http://127.0.0.1'),file=path.resolve(root,'.'+(u.pathname==='/'?'/index.html':decodeURIComponent(u.pathname)));
    if(!file.startsWith(root+path.sep))throw Error('outside fixture');
-   const data=await fs.readFile(file);res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(data);
+   const served=reviewFiles.has(u.pathname)?path.resolve('.'+u.pathname):file;
+   const data=await fs.readFile(served);res.writeHead(200,{'Content-Type':mime[path.extname(served)]||'application/octet-stream','Cache-Control':'no-store'});res.end(data);
   }catch{res.writeHead(404);res.end()}
  });
  await new Promise(ok=>server.listen(0,'127.0.0.1',ok));const origin='http://127.0.0.1:'+server.address().port+'/';
@@ -38,7 +40,37 @@ const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript','.
     const invalid=structuredClone(data);invalid.drafts[0].raw=JSON.stringify({...JSON.parse(invalid.drafts[0].raw),profileId:'student_foreign'});
     const rejected=analyze([{text:JSON.stringify(invalid)}]);assert.equal(rejected.profiles.length,0);assert.equal(rejected.errors.length,1);
     assert.equal(file.text,input);assert.deepEqual(errors,[]);
-    console.log('PASS_V307_CURRENT_BACKUP',width,'synthetic verified backup, identical/different/foreign drafts, no import');
+    const reviewPage=await ctx.newPage(), writes=[],pageErrors=[];
+    reviewPage.on('request',req=>{if(req.method()!=='GET'||!req.url().startsWith(origin))writes.push(req.url());});
+    reviewPage.on('pageerror',err=>pageErrors.push(err.message));
+    await reviewPage.goto(origin+'integrations/v307/backup_review.html');
+    const fixtureFile=(name,buffer)=>({name,mimeType:'application/json',buffer});
+    const expected=Buffer.from(input);
+    await reviewPage.locator('#backups').setInputFiles(fixtureFile('verified.json',expected));
+    const seal=reviewPage.getByRole('button',{name:'Скачать зашифрованную копию'});
+    assert(await seal.isDisabled(),'encryption must require successful local review');
+    await reviewPage.getByRole('button',{name:'Сверить профили'}).click();
+    await reviewPage.getByText(/Есть отдельные черновики/).waitFor();
+    assert.equal(await seal.isEnabled(),true);
+    const pass='synthetic local draft passphrase';
+    await reviewPage.locator('#hold-pass').fill(pass);
+    await reviewPage.locator('#hold-repeat').fill('synthetic mismatch');
+    await seal.click();
+    await reviewPage.getByText('Парольные фразы не совпадают.',{exact:true}).waitFor();
+    await reviewPage.locator('#hold-pass').fill(pass);await reviewPage.locator('#hold-repeat').fill(pass);
+    const encryptedDownload=reviewPage.waitForEvent('download');await seal.click();
+    const encrypted=await fs.readFile(await (await encryptedDownload).path());
+    assert(!encrypted.toString().includes(fixture.attempt),'plaintext attempt leaked to copy');
+    await reviewPage.reload();
+    await reviewPage.locator('#hold-file').setInputFiles(fixtureFile('sealed.json',encrypted));
+    const restore=reviewPage.getByRole('button',{name:'Восстановить отдельный файл'});
+    await reviewPage.locator('#hold-pass').fill('wrong synthetic phrase');await restore.click();
+    await reviewPage.getByText('Не удалось обработать файл. Ничего не сохранено.',{exact:true}).waitFor();
+    await reviewPage.locator('#hold-pass').fill(pass);
+    const restoredDownload=reviewPage.waitForEvent('download');await restore.click();
+    assert.deepEqual(await fs.readFile(await (await restoredDownload).path()),expected,'recovered backup differs from original');
+    assert.deepEqual(writes,[]);assert.deepEqual(pageErrors,[]);
+    console.log('PASS_V307_CURRENT_BACKUP',width,'synthetic verified backup, draft conflicts, local encrypted roundtrip, no upload');
    }finally{await ctx.close()}
   }
  }finally{await browser.close();await new Promise(ok=>server.close(ok))}
