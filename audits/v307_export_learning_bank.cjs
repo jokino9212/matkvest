@@ -1,16 +1,16 @@
 'use strict';
 // Exact pinned public runtime only. Export no student/session data.
 // Text-only tasks: keep original mathematics and explanations; diagram-bearing prompts are excluded.
-const assert=require('node:assert/strict'),{chromium}=require('playwright'),{createServer}=require('node:http'),{readFile}=require('node:fs/promises'),{resolve,sep,extname}=require('node:path'),{mkdirSync,writeFileSync}=require('node:fs'),{createHash}=require('node:crypto');
+const assert=require('node:assert/strict'),{chromium}=require('playwright'),{createServer}=require('node:http'),{readFile}=require('node:fs/promises'),{resolve,sep,extname}=require('node:path'),{mkdirSync,writeFileSync}=require('node:fs');
 const root=resolve(__dirname,'../v306-fixture'),types={'.html':'text/html; charset=utf-8','.css':'text/css','.mjs':'text/javascript','.js':'text/javascript','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.webmanifest':'application/manifest+json'};
-const build='7e6e2b8de44e1eb4888b34f012288c32e24643eafe9c350fe79e9881935cb318';
+const {bankSource,waitForBankRuntime}=require('./v307_bank_source.cjs');
 (async()=>{
- assert.equal(createHash('sha256').update(await readFile(resolve(root,'index.html'))).digest('hex'),build);
+ const {build,indexedDB}=await bankSource(root);
  const server=createServer(async(req,res)=>{try{const p=resolve(root,'.'+decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname));if(!p.startsWith(root+sep))return res.writeHead(404).end();const data=await readFile(p);res.writeHead(200,{'Content-Type':types[extname(p)]||'application/octet-stream','Cache-Control':'no-store'}).end(data)}catch(e){if(!res.headersSent)res.writeHead(404);res.end()}});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
  try{
  const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage();await context.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
- await page.goto(origin+'/index.html');await page.waitForFunction(()=>typeof makeG5Question==='function'&&typeof mk305FlushWrites==='function');
+ await page.goto(origin+'/index.html');await waitForBankRuntime(page,indexedDB);
  const out=await page.evaluate(build=>{
   const selected=['frac_add','frac_sub','mixed_add','mixed_sub','frac_equal','frac_reduce','frac_common_lcm','frac_add_diff','frac_sub_diff','frac_mul_common','frac_div_common','frac_part_number','frac_restore','dec_place','dec_compare','dec_add','dec_sub','dec_round','dec_mul10','dec_div10','dec_mul_nat','dec_div_nat','dec_mul_dec','dec_div_dec','dec_to_common','percent','percent_whole','average'];
   const old=blockSession;

@@ -6,6 +6,8 @@ const root=path.resolve('v306-fixture');
 const reviewFiles=new Set(['backup_review.html','backup_review.mjs','backup_review.css','backup_preflight.mjs','legacy_hold.mjs'].map(n=>'/integrations/v307/'+n));
 const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript','.mjs':'application/javascript','.json':'application/json','.webmanifest':'application/manifest+json','.css':'text/css','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png'};
 (async()=>{
+ const {bankSource}=require('./v307_bank_source.cjs');
+ assert((await bankSource(root)).indexedDB,'current backup fixture must be the exact v30605 release');
  const {analyzeV306Backups:analyze}=await import('../integrations/v307/backup_preflight.mjs');
  const server=http.createServer(async(req,res)=>{
   try{const u=new URL(req.url,'http://127.0.0.1'),file=path.resolve(root,'.'+(u.pathname==='/'?'/index.html':decodeURIComponent(u.pathname)));
