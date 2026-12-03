@@ -32,3 +32,13 @@ jobs:
       - run: npm ci && npm install --no-save --no-package-lock --ignore-scripts playwright@1.56.1
       - name: Current verified backup from synthetic browser context
         run: node audits/v307_stage1_current_backup_browser.cjs
+      - name: Generate the Vue layout and catalogue from pinned current runtime
+        run: |
+          python3 audits/v307_extract_column_layout.py v306-fixture/index.html integrations/v307/column_layout_generated.mjs
+          node audits/v307_backup_browser.cjs
+      - name: Build current Vue review and assemble exact local runtime
+        run: |
+          npx vite build --config frontend/v307-review.vite.config.mjs
+          python3 audits/v307_compose_local_review.py v306-fixture dist-v307-review
+      - name: Verify combined preview and offline local isolation
+        run: node audits/v307_combined_browser.cjs
