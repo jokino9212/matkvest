@@ -3,6 +3,12 @@ on:
   push:
     branches: [main]
     paths:
+      - 'audits/ux105_v107_browser.cjs'
+      - 'audits/ux107_badge_firstpaint_browser.cjs'
+      - 'audits/ux107_pwa_upgrade_v106_v107_browser.cjs'
+      - 'audits/stage25_profile_isolation_browser.cjs'
+      - 'audits/stage28_offline_pwa_browser.cjs'
+      - 'audits/v306_test_navigation.cjs'
       - index.html
       - sw.js
       - assets/source/pets/**

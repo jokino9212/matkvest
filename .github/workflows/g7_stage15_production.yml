@@ -5,6 +5,9 @@ on:
     paths:
       - index.html
       - sw.js
+      - audits/g7_stage15_production_check.mjs
+      - audits/v306_bootstrap_test_helpers.cjs
+      - .github/workflows/g7_stage15_production.yml
   workflow_dispatch:
 
 permissions:
@@ -18,7 +21,9 @@ concurrency:
 jobs:
   verify-production:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
     steps:
       - uses: actions/checkout@v4
       - name: Validate deployed repository revision and SW fingerprint
@@ -31,17 +36,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          PAGE_URL="$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq '.html_url')"
+          PAGE_URL="$(node -e 'fetch("https://api.github.com/repos/"+process.env.GITHUB_REPOSITORY+"/pages",{headers:{"Authorization":"Bearer "+process.env.GH_TOKEN,"User-Agent":"matkvest-ci"}}).then(r=>{if(!r.ok)throw Error("Pages API "+r.status);return r.json()}).then(j=>{if(!j.html_url)throw Error("No Pages URL");process.stdout.write(j.html_url)}).catch(e=>{console.error(e);process.exit(1)})')"
           test -n "$PAGE_URL"
           echo "MATKVEST_PAGES_URL=$PAGE_URL" >> "$GITHUB_ENV"
           echo "Checking configured Pages site"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - name: Install real browser test dependency
-        run: npm install --no-save --no-package-lock puppeteer-core@24
+        run: npm install --no-save --no-package-lock playwright@1.56.1
       - name: Poll actual Pages HTML and Service Worker and test desktop/mobile
-        run: node audits/g7_stage15_production_check.mjs
+        run: |
+          node --check audits/g7_stage15_production_check.mjs
+          node audits/g7_stage15_production_check.mjs
       - name: Preserve real deployment proof and screenshots
         if: always()
         uses: actions/upload-artifact@v4

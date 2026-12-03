@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
     paths:
+      - 'audits/ux105_v107_browser.cjs'
+      - 'audits/ux107_firstpaint_archive_browser.cjs'
+      - 'audits/stage30_collection_media_browser.cjs'
+      - 'audits/stage28_offline_pwa_browser.cjs'
+      - 'audits/v306_test_navigation.cjs'
       - index.html
       - sw.js
       - assets/source/**

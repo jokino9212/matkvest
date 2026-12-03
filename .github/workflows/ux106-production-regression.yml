@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
     paths:
+      - 'audits/ux107_badge_firstpaint_browser.cjs'
+      - 'audits/stage30_collection_media_browser.cjs'
+      - 'audits/stage25_profile_isolation_browser.cjs'
+      - 'audits/stage28_offline_pwa_browser.cjs'
+      - 'audits/v306_test_navigation.cjs'
       - 'index.html'
       - 'sw.js'
       - 'audits/ux106_badge_overflow_browser.cjs'

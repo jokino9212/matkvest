@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
     paths:
+      - 'audits/ux107_badge_firstpaint_browser.cjs'
+      - 'audits/stage30_collection_media_browser.cjs'
+      - 'audits/v306_test_navigation.cjs'
       - '.github/workflows/collection-v81-visual-regression.yml'
       - 'audits/collection_viewer_v81_browser.cjs'
       - 'index.html'
