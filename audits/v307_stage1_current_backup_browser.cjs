@@ -71,6 +71,28 @@ const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript','.
     await reviewPage.locator('#hold-pass').fill(pass);
     const restoredDownload=reviewPage.waitForEvent('download');await restore.click();
     assert.deepEqual(await fs.readFile(await (await restoredDownload).path()),expected,'recovered backup differs from original');
+    // Identical-looking names must not authorize a transfer or block an exact
+    // encrypted copy of a single valid file.
+    const ambiguous=structuredClone(data);
+    const name=Object.entries(ambiguous.profiles).find(([,p])=>p.profileId===fixture.id)[0];
+    const otherName=name+' ';
+    assert(!Object.hasOwn(ambiguous.profiles,otherName));
+    ambiguous.profiles[otherName]={profileId:'student_synthetic_distinct',xp:0,coins:0};
+    const ambiguousBytes=Buffer.from(JSON.stringify(ambiguous));
+    await reviewPage.locator('#backups').setInputFiles(fixtureFile('ambiguous.json',ambiguousBytes));
+    await reviewPage.getByRole('button',{name:'Сверить профили'}).click();
+    await reviewPage.getByText('Совпадающие имена, разные профили',{exact:true}).waitFor();
+    await reviewPage.getByText('Черновики доступны только локально',{exact:true}).waitFor();
+    assert.equal(await seal.isEnabled(),true);
+    await reviewPage.locator('#hold-pass').fill(pass);await reviewPage.locator('#hold-repeat').fill(pass);
+    const secondSeal=reviewPage.waitForEvent('download');await seal.click();
+    const heldAmbiguous=await fs.readFile(await (await secondSeal).path());
+    const {openLegacyHold}=await import('../integrations/v307/legacy_hold.mjs');
+    assert.deepEqual(Buffer.from(await openLegacyHold(heldAmbiguous.toString(),pass)),ambiguousBytes);
+    await reviewPage.locator('#backups').setInputFiles(fixtureFile('unknown-coverage.json',Buffer.from(JSON.stringify({...data,drafts:undefined}))));
+    await reviewPage.getByRole('button',{name:'Сверить профили'}).click();
+    await reviewPage.getByText('Наличие черновиков неизвестно',{exact:true}).waitFor();
+    assert(await seal.isDisabled());
     assert.deepEqual(writes,[]);assert.deepEqual(pageErrors,[]);
     console.log('PASS_V307_CURRENT_BACKUP',width,'synthetic verified backup, draft conflicts, local encrypted roundtrip, no upload');
    }finally{await ctx.close()}

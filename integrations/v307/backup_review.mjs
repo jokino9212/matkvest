@@ -52,13 +52,21 @@ review.addEventListener('click',async()=>{
   const data=await Promise.all(files.map(async f=>({label:f.name,text:await f.text()})));
   if(token!==generation)return;
   const report=analyzeV306Backups(data);
-  if(files.length===1&&files[0].size<=8*1024*1024&&!report.errors.length&&!report.unresolved.length&&!report.hasConflicts&&report.profiles.some(p=>p.variants.some(v=>v.draftEvidence==='present'))){
+  // A byte-for-byte encrypted copy is not profile matching: ambiguous names
+  // must not prevent preserving a structurally valid original for local recovery.
+  const localDrafts=report.profiles.some(p=>p.variants.some(v=>v.draftEvidence==='present'));
+  if(files.length===1&&files[0].size<=8*1024*1024&&!report.errors.length&&localDrafts){
    verifiedSource=files[0];refreshHold();
   }
   $('summary').textContent='Профилей: '+report.profiles.length+' · требуют ручной сверки: '+report.profiles.filter(p=>p.variants.length>1).length+' · ошибок файлов: '+report.errors.length;
   for(const p of report.profiles){
    row(p.variants[0].name+' — '+(p.variants.length===1?'Копия найдена':'Расхождение — нужна сверка'),p.variants.map(v=>v.name+' · '+v.xp+' XP · '+v.coins+' монет · '+v.sources.map(s=>s.label).join(', ')+(v.draftEvidence==='present'?' · Есть отдельные черновики. Сохраните исходный файл.':'')),p.variants.length>1);
   }
+  if(localDrafts)row('Черновики доступны только локально',[
+   'Копия не подтверждает, какому серверному аккаунту и выданному заданию принадлежит черновик.',
+   'Сохраните исходный файл или скачайте отдельную зашифрованную копию. Сверка не меняет серверный профиль и не начисляет награды.'
+  ],true);
+  if(report.profiles.some(p=>p.variants.some(v=>v.draftEvidence==='unknown')))row('Наличие черновиков неизвестно',['В этой копии нет списка черновиков. Это не означает, что их не было.'],true);
   for(const p of report.unresolved)row(p.name+' — нужен ID профиля',[p.source.label],true);
   for(const e of report.errors)row('Не удалось прочитать копию',[e.source.label+' · '+e.reason],true);
   for(const n of report.sameNameDifferentIds)row('Совпадающие имена, разные профили',[n.name+' · '+n.ids.length+' разных ID'],true);
