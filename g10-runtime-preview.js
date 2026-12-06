@@ -15,23 +15,60 @@
   if(!blockSession||pos>=blockSession.total)throw Error("MatKvest 10: invalid stage position");
   const lastPreview=content.previousLayouts?.[id]?.[stage]??entry[1][stage];
   const old=content.previousStages[id]?.[stage]??lastPreview;
-  const pool=blockSession.mk10PoolRev===content.revision?entry[1][stage]:
+  const rev=blockSession.mk10PoolRev;
+  const current=rev===content.revision;
+  const pool=current?entry[1][stage]:
+     rev==="grade10-base-3"?entry[1][stage].slice(0,40):
      blockSession.mk10PoolRev==="grade10-levels-2"?lastPreview:old;
   if(!pool)throw Error("MatKvest 10: stage pool missing");
   if(!blockSession.mk10Picks){
-   const order=shuffleOptions(Array.from({length:blockSession.total},(_,i)=>i%2));
-   const candidates=[0,1].map(f=>{
-     const items=pool.map((row,j)=>row[4]===f?j:-1).filter(j=>j>=0);
-     const seen=j=>wasRecent(id+":"+stage+":"+pool[j][0]);
-     return [...shuffleOptions(items.filter(seen)),...shuffleOptions(items.filter(j=>!seen(j)))];
-   });
-   blockSession.mk10Picks=order.map(f=>candidates[f].pop());
+   if(current){
+    const recent=new Map(historyList().map((sig,index)=>[sig,index]));
+    blockSession.mk10Picks=variedPicks(pool,blockSession.total,row=>recent.get(id+":"+stage+":"+row[0])??-1);
+   }else{
+    const order=shuffleOptions(Array.from({length:blockSession.total},(_,i)=>i%2));
+    const candidates=[0,1].map(f=>{
+      const items=pool.map((row,j)=>row[4]===f?j:-1).filter(j=>j>=0);
+      const seen=j=>wasRecent(id+":"+stage+":"+pool[j][0]);
+      return [...shuffleOptions(items.filter(seen)),...shuffleOptions(items.filter(j=>!seen(j)))];
+    });
+    blockSession.mk10Picks=order.map(f=>candidates[f].pop());
+   }
   }
   const picked=pool[blockSession.mk10Picks[pos]];
   // A saved attempt reuses its exact task order after restart.
   const maker=()=>questionFrom(id,stage,picked);
   const q=maker();registerSignature(q.sig);q._signature=q.sig;return q;
  };
+ // Each round uses different forms. Within each form, pick unseen exercises before repeats.
+ function variedPicks(pool,total,recentAge){
+  const groups=new Map();
+  pool.forEach((row,index)=>{
+   if(!groups.has(row[4]))groups.set(row[4],{fresh:[],seen:[]});
+   groups.get(row[4])[recentAge(row)>=0?"seen":"fresh"].push(index);
+  });
+  for(const g of groups.values()){
+   g.fresh=shuffleOptions(g.fresh);
+   g.seen=shuffleOptions(g.seen).sort((a,b)=>recentAge(pool[a])-recentAge(pool[b]));
+  }
+  const picks=[];
+  let previous;
+  while(picks.length<total){
+   const active=shuffleOptions(Array.from(groups.keys()).filter(k=>{
+    const g=groups.get(k);return g.fresh.length||g.seen.length;
+   }));
+   const round=[...active.filter(k=>groups.get(k).fresh.length),...active.filter(k=>!groups.get(k).fresh.length)];
+   if(!round.length)throw Error("MatKvest: not enough distinct exercises");
+   // Rotate the first slot if the previous round ended on the same form.
+   if(round.length>1&&round[0]===previous)round.push(round.shift());
+   for(const k of round){
+    const g=groups.get(k);picks.push((g.fresh.length?g.fresh:g.seen).pop());
+    previous=k;
+    if(picks.length===total)break;
+   }
+  }
+  return picks;
+ }
  const mathText=value=>esc(value).replace(/(?<![\d.,/])1(?=(?:x|y|u|v|X|Y|sin|cos|tg)\b)/g,"").replace(/\^\(([^()<>]{1,14})\)/g,(_,power)=>"<sup>"+power+"</sup>").replace(/(?<![\d/])(\d+)\/(\d+)(?![\d/])/g,(_,n,d)=>frac(n,d));
  function questionFrom(id,stage,picked){
    const [prompt,solution,mode,answer,,visuals]=picked;
