@@ -19,7 +19,9 @@ const snapshot=()=>({profileId:state.profileId,xp:state.xp,coins:state.coins,
  chest:['rare','epic','legendary'].map(r=>mk861ChestEntries(r).map(x=>x.item.id))});
 
 withMatkvestBrowser(async(browser,url,network)=>{
- const hash=fs.readFileSync('sw.js','utf8').match(/const APP_BUILD_HASH = "([a-f0-9]{64})"/)[1];
+ const worker=fs.readFileSync('sw.js','utf8');
+ const hash=worker.match(/const APP_BUILD_HASH = "([a-f0-9]{64})"/)[1];
+ const cacheName=worker.match(/const CACHE_NAME = "([^"]+)"/)[1];
  if(process.env.MATKVEST_LIVE_URL){
   const page=await browser.newPage({viewport:{width:390,height:850}});
   try {
@@ -55,13 +57,13 @@ withMatkvestBrowser(async(browser,url,network)=>{
    assert.equal(await page.locator('#modal .shop-card').filter({hasText:'Безумный учёный'}).count(),0);
    await page.locator('#modal .shop-filter-btn').filter({hasText:'Легендарные'}).click();
    const scientist=page.locator('#modal .shop-card.rarity-card-legendary').filter({hasText:'Безумный учёный'});
-   assert.match(await scientist.locator('.shop-price').innerText(),/520/);
+   await scientist.locator('.shop-price').filter({hasText:'520'}).waitFor();
    await scientist.getByRole('button',{name:/Купить/}).click();
    await page.waitForFunction(()=>state.equipped.avatar==='avatar_mad_scientist');
    await page.evaluate(()=>openShop('pets','all'));
    await page.locator('#modal .shop-filter-btn').filter({hasText:'Редкие'}).click();
    const pickle=page.locator('#modal .shop-card.rarity-card-rare').filter({hasText:'Огурчик'});
-   assert.match(await pickle.locator('.shop-price').innerText(),/360/);
+   await pickle.locator('.shop-price').filter({hasText:'360'}).waitFor();
    assert.equal(await pickle.locator('img[src="'+asset+'"]').evaluate(async i=>{await i.decode();return i.naturalWidth}),640);
    await pickle.getByRole('button',{name:/Купить/}).click();
    await page.waitForFunction(()=>state.equipped.pet==='pet_pickle');
@@ -71,11 +73,11 @@ withMatkvestBrowser(async(browser,url,network)=>{
    assert.equal(first.coins-second.coins,880);
    assert(!second.chest.flat().includes('pet_pickle')&&!second.chest.flat().includes('avatar_mad_scientist'));
    assert.deepEqual(second.chest,first.chest);
-   await page.waitForFunction(async ({source,hash})=>{
+   await page.waitForFunction(async ({source,cacheName})=>{
     if(!navigator.serviceWorker.controller)return false;
-    const c=await caches.open('matkvest-iphone-v30606');
+    const c=await caches.open(cacheName);
     return Boolean(await c.match(new URL(source,location.href)));
-   },{source:asset,hash});
+   },{source:asset,cacheName});
    assert.equal(await page.evaluate(readBuild),hash);
    network.setAvailable(false);
    try {

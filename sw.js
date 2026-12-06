@@ -1,10 +1,11 @@
-const CACHE_NAME = "matkvest-iphone-v30606";
-const APP_BUILD_HASH = "67142ec553880e80f15218eb7e8dd8a4e2c3eb5076d89f1cf8806d60b234d4b1";
+const CACHE_NAME = "matkvest-iphone-v30607";
+const APP_BUILD_HASH = "b51d22ecefb4b5257ba4288836b6329e12e3c4f7d4431a04b85cae2ca39aea31";
 // Identify the actual controlling worker, not merely a downloaded cache snapshot.
 self.addEventListener('message', event => {
   if (event.data?.type !== 'MK306_QUOTA_BUILD' || !event.ports?.[0]) return;
   event.ports[0].postMessage({type:'MK306_QUOTA_BUILD',hash:APP_BUILD_HASH});
 });
+const SQUARE_AVATAR_HASHES = {"./assets/source/avatars/av_mq_ivy_cartographer-v3.webp":"4f3f5e05d883906acf262bf0456b6e2d964668ad67011127ccc095e8c41594d1","./assets/source/avatars/av_mq_moss_gardener-v3.webp":"c28956e81d961a47d63367cc05e80a26163a9289c0f3b2376e139b1259d8c226","./assets/source/avatars/av_mq_cloud_pilot-v3.webp":"d261e792a0c058163fce3202fe83c629aabd942a60c513e015ed2c4a1c2a1bd1","./assets/source/avatars/av_mq_dune_courier-v3.webp":"3d3d5cde4992680ec322433eb4c62b331e21a26ed25f66ba052936380f0fb7b5"};
 const AVATAR_FILES = [
   "./assets/source/avatars/avatar_clash_king.svg",
   "./assets/source/avatars/av_mq_ivy_cartographer-v3.webp",
@@ -65,7 +66,12 @@ self.addEventListener('install', event => {
     await Promise.all(files.map(([file], index) => cache.put(snapshotKey(file), responses[index])));
     const manifest = new URL('manifest.webmanifest', scope);
     await cache.add(manifest).catch(() => {});
-    await Promise.allSettled(AVATAR_FILES.map(file => cache.add(file)));
+    await Promise.allSettled(AVATAR_FILES.filter(file => !Object.hasOwn(SQUARE_AVATAR_HASHES, file)).map(file => cache.add(file)));
+    // Do not activate with old circular artwork still in the CDN/browser cache.
+    await Promise.all(Object.entries(SQUARE_AVATAR_HASHES).map(async ([file, digest]) => {
+      const url = new URL(file, scope);
+      await cache.put(url, await checkedResponse(url, digest));
+    }));
     const pickle = new URL(PET_PICKLE_FILE, scope);
     await cache.put(pickle, await checkedResponse(pickle, PET_PICKLE_HASH));
     await self.skipWaiting();
