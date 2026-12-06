@@ -4358,7 +4358,7 @@ const hr = { class: "knowledge-card-title" }, yr = { class: "knowledge-card-sub"
     actions: { type: Object, required: !0 }
   },
   setup(e) {
-    const s = e, n = Array.from({ length: 9 }, (v, h) => h + 1), t = [
+    const s = e, n = Array.from({ length: 8 }, (v, h) => h + 1), t = [
       ["all", "Все"],
       ["weak", "🔴 Слабые"],
       ["unstable", "🟡 Нестабильные"],
@@ -7100,12 +7100,23 @@ const hr = { class: "knowledge-card-title" }, yr = { class: "knowledge-card-sub"
     actions: { type: Object, required: !0 }
   },
   setup(e) {
-    return (s, n) => (o(), r("button", {
-      id: "appVersionBadge",
-      type: "button",
-      title: e.model.title || null,
-      onClick: n[0] || (n[0] = (...t) => e.actions.activate && e.actions.activate(...t))
-    }, a(e.model.label), 9, lb));
+    return (s, n) => (o(), r(f, null, [
+      n[1] || (n[1] = l("div", { class: "mk-footer-home-info" }, [
+        l("span", null, "© 2026 Jokino"),
+        l("button", {
+          id: "mkFooterAbout",
+          class: "mk-footer-about-button",
+          type: "button",
+          "aria-haspopup": "dialog"
+        }, "О проекте")
+      ], -1)),
+      l("button", {
+        id: "appVersionBadge",
+        type: "button",
+        title: e.model.title || null,
+        onClick: n[0] || (n[0] = (...t) => e.actions.activate && e.actions.activate(...t))
+      }, a(e.model.label), 9, lb)
+    ], 64));
   }
 }, ob = ["aria-invalid"], ab = {
   id: "devAccessError",
@@ -7377,7 +7388,7 @@ const hr = { class: "knowledge-card-title" }, yr = { class: "knowledge-card-sub"
         l("section", Nb, [
           l("div", null, [
             l("strong", null, a(e.model.overall), 1),
-            n[0] || (n[0] = l("div", { class: "mk19f-small" }, "По доступным темам всех классов", -1))
+            n[0] || (n[0] = l("div", { class: "mk19f-small" }, "По доступным темам всех восьми классов", -1))
           ]),
           l("strong", null, a(e.model.percent) + "%", 1)
         ]),
