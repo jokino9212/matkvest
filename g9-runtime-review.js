@@ -126,10 +126,19 @@
  quizTitleForId=function(id){return topic(id)?.[0]??prevTitle.apply(this,arguments);};
  const prevRenderTopics=renderTopics;
  renderTopics=function(){if(currentGrade===9)return renderGrade();return prevRenderTopics.apply(this,arguments);};
+
+ // Use the same accessible topic pictograms and sizing as Grades 1–8.
+ const iconSet=Object.freeze({"real_number_estimate":"radical","estimate_error":"rational","function_parity":"functionArrow","graph_properties":"curve","graph_intersection":"curve","fractional_linear_graph":"curve","graph_points":"coordinates","vector_coordinates":"coordinates","coordinate_midpoint":"coordinates","rotation":"coordinates","parabola_vertex":"parabola","systems_line_parabola":"parabola","quadratic_zeros":"quadratic","biquadratic":"quadratic","linear_equation":"equation","factor_polynomial":"polynomial","rational_equation":"fractionFormula","word_equation":"story","quadratic_inequalities":"inequality","inequality_intervals":"inequality","half_planes":"inequality","systems_linear":"system","sequence_recursive":"network","combinations":"network","arithmetic_term":"arithmetic","arithmetic_sum":"arithmetic","geometric_term":"power","geometric_sum":"power","compound_interest":"ratio","vector_operations":"parallel","translation":"parallel","vector_length":"angle","trig_reduction":"angle","radians":"angle","vector_basis":"geometryReview","circle_equation":"circleRadius","circle_arc":"circleRadius","coordinate_line":"curve","circle_crossing":"inscribedCircle","polygon_radii":"inscribedCircle","secants_tangent":"inscribedCircle","triangle_area_applied":"area","sector_area":"area","sine_rule":"triangle","cosine_rule":"triangle","vector_dot":"similar","homothety":"similar","scale_similarity":"similar","regular_polygon":"geometry","circular_segment":"compass","reflection":"identity","chords":"circleRadius","stat_recap":"statistics","standard_deviation":"statistics","observed_frequency":"statistics","event_union":"union","product_rule":"tree","permutations":"factorTree","pascal":"partition","geometric_probability":"chance","first_success":"dice","bernoulli":"dice","distribution_table":"table","expected_value":"bar","random_variance":"scatter","frequency_trial":"statsReview"});
+ function topicPictogram(id){
+  const symbol=iconSet[id.slice(3)];
+  const course=meta.get(id)?.course;
+  const theme=course==="Геометрия"?"teal":course==="Вероятность и статистика"?"violet":"blue";
+  return '<span class="ico mk874-topic-icon mk874-theme-'+theme+'" aria-hidden="true"><svg class="mk874-svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#mk874-svg-'+symbol+'"></use></svg></span>';
+ }
  function renderGrade(){
   currentGrade=9;
   const topics=content.chapters.map(([subject,chapters])=>`<section class="g7-course"><div class="grade-head"><h2>${esc(subject)}</h2></div>${
-    chapters.map(([chapter,names])=>`<section class="g6-group"><div class="grade-head"><h2>${esc(chapter)}</h2><span class="badge">${names.length} тем</span></div><div class="grid">${names.map(id=>`<button type="button" class="topic g7-card ready" data-mk9-topic="${esc(id)}"><span class="ico">9</span><strong>${esc(topic(id)[0])}</strong><small>${completedStages(id)} / 3</small></button>`).join("")}</div></section>`).join("")}</section>`).join("");
+    chapters.map(([chapter,names])=>`<section class="g6-group"><div class="grade-head"><h2>${esc(chapter)}</h2><span class="badge">${names.length} тем</span></div><div class="grid">${names.map(id=>`<button type="button" class="topic g7-card ready" data-mk9-topic="${esc(id)}">${topicPictogram(id)}<strong>${esc(topic(id)[0])}</strong><small>${completedStages(id)} / 3</small></button>`).join("")}</div></section>`).join("")}</section>`).join("");
   mainView.innerHTML=`<div class="home-back-row"><button class="home-back-btn" data-home-action="mk9-home">← Главный экран</button></div><section class="grade-hero"><div><h1>Математика 9 класса</h1><p>${types.join(" • ")}.</p></div><span class="badge">${gradeSummary()}</span></section>${topics}`;
   scrollTo(0,0);
  }
@@ -139,7 +148,7 @@
  }
  function showTopic(id){
   if(!topic(id))return;
-  openStagePicker(id,topic(id)[0],"9",index=>start(id,index),{
+  openStagePicker(id,topic(id)[0],"",index=>start(id,index),{
    theoryOverride:theory(id),
    ...(topic(id)[1][1][0][0][4]!==null?{descriptions:["Базовые задания.","Разные постановки задачи.","Обратные и многошаговые задачи."]}:{})
   });
