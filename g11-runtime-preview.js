@@ -69,16 +69,16 @@
   }
   return picks;
  }
- const mathText=value=>esc(value).replace(/(?<![\d.,/])1(?=(?:x|y|u|v|X|Y|sin|cos|tg)\b)/g,"").replace(/\b0π\/\d+/g,"0").replace(/log_\((1\/\d+)\)/g,(_,base)=>"log<sub>"+base+"</sub>").replace(/log_(\d+|[a-z])(?=\()/g,(_,base)=>"log<sub>"+base+"</sub>").replace(/\^\(([^()<>]{1,14})\)/g,(_,power)=>"<sup>"+power+"</sup>").replace(/(?<![\d/])(\d+)\/(\d+)(?![\d/])/g,(_,n,d)=>frac(n,d));
+ const mathText=globalThis.mkSeniorMath.text;
  function questionFrom(id,stage,picked){
    const [prompt,solution,mode,answer,,visuals]=picked;
-   const signature=id+":"+stage+":"+prompt,html=visuals?esc(visuals[0])+"<br>"+visuals[1]:mathText(prompt),
+   const signature=id+":"+stage+":"+prompt,html=visuals?mathText(visuals[0])+"<br>"+visuals[1]:mathText(prompt),
          explain=mathText(solution)+(visuals?.[2]?"<br>"+visuals[2]:"");
    if(mode==="number")return g6NumberInputQuestion(html,answer,explain,signature,{inputHint:"Введите целое число, обыкновенную или десятичную дробь."});
    if(mode==="coordinate")return g6CoordinateInputQuestion(html,answer[0],answer[1],explain,signature);
    if(mode==="multi")return g6MultiInputQuestion(html,answer,explain,signature);
-   if(mode==="choice")return g7StrictChoice(html,esc(answer.labels[answer.index]),
-          answer.labels.filter((_,i)=>i!==answer.index).map(esc),explain,signature);
+   if(mode==="choice")return globalThis.mkSeniorMath.choices(g7StrictChoice(html,esc(answer.labels[answer.index]),
+          answer.labels.filter((_,i)=>i!==answer.index).map(esc),explain,signature),answer.labels);
    throw Error("MatKvest 11: invalid question format");
  }
 
@@ -232,6 +232,7 @@
  }
  function quiz(id,render=nextQ){
   qid=id;currentGrade=11;
+  if(render!==nextQ)globalThis.mkSeniorMath.restore(q,id,content);
   showSchoolAttempt("11 класс • "+topic(id)[0],{lesson:theory(id)});
   render();
  }

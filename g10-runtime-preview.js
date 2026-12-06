@@ -69,16 +69,102 @@
   }
   return picks;
  }
- const mathText=value=>esc(value).replace(/(?<![\d.,/])1(?=(?:x|y|u|v|X|Y|sin|cos|tg)\b)/g,"").replace(/\^\(([^()<>]{1,14})\)/g,(_,power)=>"<sup>"+power+"</sup>").replace(/(?<![\d/])(\d+)\/(\d+)(?![\d/])/g,(_,n,d)=>frac(n,d));
+ // The senior banks use plain formula notation, not HTML. Parse the notation
+ // before escaping text, and never apply a fraction regex to generated HTML.
+ function seniorMathText(value){
+  const source=String(value);
+  const fractionPattern=/(?<![\p{L}\d_/.,])([−-]?(?:\d*π|\d+))\/(\d+)(?![\p{L}\d_/]|[.,]\d)/gu;
+  const compactFraction=/^\s*([−-]?)\s*(\d*π|\d+|[a-z])\s*\/\s*(\d+|[a-z])\s*$/i;
+  function plain(s){
+   let out="",start=0;
+   for(const m of s.matchAll(fractionPattern)){
+    out+=esc(s.slice(start,m.index))+signedFraction(m[1],m[2]);
+    start=m.index+m[0].length;
+   }
+   return out+esc(s.slice(start));
+  }
+  function signedFraction(n,d){
+   const sign=/^[−-]/.test(n);
+   return (sign?"−":"")+frac(esc(sign?n.slice(1):n),esc(d));
+  }
+  function grouped(pos){
+   if(source[pos]!=="(")return null;
+   let depth=0;
+   for(let end=pos;end<source.length&&end-pos<=64;end++){
+    if(source[end]==="(")depth++;
+    if(source[end]===")"&&--depth===0){
+     const value=source.slice(pos+1,end).trim();
+     return value&&/^[\d\p{L}\s+−\-·*/π().,²³⁴⁵⁶⁷⁸⁹⁰]+$/u.test(value)?{value,end:end+1}:null;
+    }
+   }
+   return null;
+  }
+  function script(value){
+   const f=value.match(compactFraction);
+   return f?signedFraction(f[1]+f[2],f[3]):plain(value);
+  }
+  let out="",start=0,i=0;
+  while(i<source.length){
+   let token=null,kind=null;
+   if(source[i]==="^"&&i>0&&/[\p{L}\d)\]²³⁴⁵⁶⁷⁸⁹⁰]/u.test(source[i-1])){
+    kind="power";
+    if(source[i+1]==="(")token=grouped(i+1);
+    else{
+     const simple=source.slice(i+1).match(/^[−-]?(?:\d+(?:\/\d+)?|[a-z])/i);
+     if(simple)token={value:simple[0],end:i+1+simple[0].length};
+    }
+   }else if(source.startsWith("log_",i)&&(!i||!/[\p{L}\d_]/u.test(source[i-1]))){
+    kind="log";
+    const pos=i+4;
+    if(source[pos]==="(")token=grouped(pos);
+    else{
+     const simple=source.slice(pos).match(/^(?:\d+|[a-z])/i);
+     if(simple)token={value:simple[0],end:pos+simple[0].length};
+    }
+    if(token&&source[token.end]!=="(")token=null;
+   }
+   if(!token){i++;continue}
+   out+=plain(source.slice(start,i));
+   if(kind==="power")out+='<sup class="mk-senior-power">'+script(token.value)+'</sup>';
+   else out+='log<sub class="mk-senior-log-base">'+script(token.value)+'</sub>';
+   start=i=token.end;
+  }
+  return out+plain(source.slice(start));
+ }
+ function seniorMathChoices(question,labels){
+  const byKey=new Map(labels.map(label=>[esc(label),label]));
+  question.choices=question.choices.map(choice=>byKey.has(choice.key)
+    ?{...choice,label:seniorMathText(byKey.get(choice.key))}:choice);
+  const correct=question.choices.find(choice=>choice.key===question.ans);
+  if(correct)question.correctHtml=correct.label;
+  return question;
+ }
+ function seniorMathRestore(question,id,bank){
+  const sig=question?.sig||question?._signature;
+  if(typeof sig!=="string"||!sig.startsWith(id+":"))return;
+  const parts=sig.slice(id.length+1),separator=parts.indexOf(":");
+  if(separator<0)return;
+  const stage=Number(parts.slice(0,separator)),prompt=parts.slice(separator+1);
+  if(stage!==0&&stage!==1&&stage!==2)return;
+  const row=[bank.topics[id]?.[1][stage],bank.previousLayouts?.[id]?.[stage],...(bank.previousStages?.[id]||[])]
+    .find(pool=>pool?.some(row=>row[0]===prompt))?.find(row=>row[0]===prompt);
+  if(!row)return;
+  const [p,solution,mode,answer,,visuals]=row;
+  question.text=visuals?seniorMathText(visuals[0])+"<br>"+visuals[1]:seniorMathText(p);
+  question.ex=seniorMathText(solution)+(visuals?.[2]?"<br>"+visuals[2]:"");
+  if(mode==="choice")seniorMathChoices(question,answer.labels);
+ }
+ globalThis.mkSeniorMath=Object.freeze({text:seniorMathText,choices:seniorMathChoices,restore:seniorMathRestore});
+ const mathText=globalThis.mkSeniorMath.text;
  function questionFrom(id,stage,picked){
    const [prompt,solution,mode,answer,,visuals]=picked;
-   const signature=id+":"+stage+":"+prompt,html=visuals?esc(visuals[0])+"<br>"+visuals[1]:mathText(prompt),
+   const signature=id+":"+stage+":"+prompt,html=visuals?mathText(visuals[0])+"<br>"+visuals[1]:mathText(prompt),
          explain=mathText(solution)+(visuals?.[2]?"<br>"+visuals[2]:"");
    if(mode==="number")return g6NumberInputQuestion(html,answer,explain,signature,{inputHint:"Введите целое число, обыкновенную или десятичную дробь."});
    if(mode==="coordinate")return g6CoordinateInputQuestion(html,answer[0],answer[1],explain,signature);
    if(mode==="multi")return g6MultiInputQuestion(html,answer,explain,signature);
-   if(mode==="choice")return g7StrictChoice(html,esc(answer.labels[answer.index]),
-          answer.labels.filter((_,i)=>i!==answer.index).map(esc),explain,signature);
+   if(mode==="choice")return globalThis.mkSeniorMath.choices(g7StrictChoice(html,esc(answer.labels[answer.index]),
+          answer.labels.filter((_,i)=>i!==answer.index).map(esc),explain,signature),answer.labels);
    throw Error("MatKvest 10: invalid question format");
  }
 
@@ -229,6 +315,7 @@
  }
  function quiz(id,render=nextQ){
   qid=id;currentGrade=10;
+  if(render!==nextQ)globalThis.mkSeniorMath.restore(q,id,content);
   showSchoolAttempt("10 класс • "+topic(id)[0],{lesson:theory(id)});
   render();
  }
