@@ -135,11 +135,44 @@
   const theme=course==="Геометрия"?"teal":course==="Вероятность и статистика"?"violet":"blue";
   return '<span class="ico mk874-topic-icon mk874-theme-'+theme+'" aria-hidden="true"><svg class="mk874-svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#mk874-svg-'+symbol+'"></use></svg></span>';
  }
+ // The same textbook contents and course renderer already used by Grades 1–8.
+ const oldContents=window.mkTextbookContentsModel;
+ const chapterLabels=[
+  ["I","II","III","IV","V"],
+  ["X","XI","XII","XIII","XIV","XV",null],
+  [null,null,null,null,null]
+ ];
+ const searchable=value=>String(value||"").toLocaleLowerCase("ru").replace(/ё/g,"е")
+  .replace(/[^\p{L}\p{N}]+/gu," ").trim();
+ window.mkTextbookContentsModel=function(grade){
+  if(Number(grade)!==9)return oldContents.apply(this,arguments);
+  // Install the common menu stylesheet even when Grade 9 is the first class opened.
+  if(!document.getElementById("mk-g5-toc-style"))oldContents(8);
+  return {parts:content.chapters.map(([title,chapters],i)=>({id:"g9-course-"+i,title,
+   chapters:chapters.map(([chapter,names],j)=>({id:"g9-chapter-"+i+"-"+j,title:chapter,
+    ordinal:chapterLabels[i]?.[j]??null,start:null,sections:[{id:0,title:null,
+      rows:names.map((id,k)=>({id:k,number:null,ids:[id],links:[{id,title:topic(id)[0],secondary:false,subtitle:null}],
+        searchable:searchable(title+" "+chapter+" "+topic(id)[0]),missing:null,status:null}))}]}))})),issues:[]};
+ };
+ function openNineTopic(id){
+  if(!topic(id))return;
+  return mk854OpenTopic(9,id,showTopic);
+ }
  function renderGrade(){
   currentGrade=9;
-  const topics=content.chapters.map(([subject,chapters])=>`<section class="g7-course"><div class="grade-head"><h2>${esc(subject)}</h2></div>${
-    chapters.map(([chapter,names])=>`<section class="g6-group"><div class="grade-head"><h2>${esc(chapter)}</h2><span class="badge">${names.length} тем</span></div><div class="grid">${names.map(id=>`<button type="button" class="topic g7-card ready" data-mk9-topic="${esc(id)}">${topicPictogram(id)}<strong>${esc(topic(id)[0])}</strong><small>${completedStages(id)} / 3</small></button>`).join("")}</div></section>`).join("")}</section>`).join("");
-  mainView.innerHTML=`<div class="home-back-row"><button class="home-back-btn" data-home-action="mk9-home">← Главный экран</button></div><section class="grade-hero"><div><h1>Математика 9 класса</h1><p>${types.join(" • ")}.</p></div><span class="badge">${gradeSummary()}</span></section>${topics}`;
+  document.body.classList.remove("elementary-mode");
+  const subjects=content.chapters.map(([title,chapters],i)=>{
+    const sections=chapters.map(([chapter,names],j)=>{
+      const topics=names.map(id=>({id,title:topic(id)[0],subtitle:"",subject:title,
+        aliases:chapter,iconHtml:topicPictogram(id),className:"g7-card ready",pending:false,
+        progress:completedStages(id)+"/3 этапа"}));
+      return {id:j,title:chapter,done:names.filter(id=>completedStages(id)===3).length,topics};
+    });
+    const courseId=["algebra","geometry","probability_statistics"][i];
+    return {id:courseId,title,sections,iconHtml:window.mk874GroupIcon(9,{id:courseId},true),
+      done:sections.reduce((n,x)=>n+x.done,0),total:sections.reduce((n,x)=>n+x.topics.length,0)};
+  });
+  renderCourseView(9,types.join(" • ")+".",null,openNineTopic,renderGrade,{subjects});
   scrollTo(0,0);
  }
  function theory(id){
@@ -166,18 +199,21 @@
  globalThis.mk9StartStage=start;
  globalThis.mk9ShowTopic=showTopic;
  globalThis.mk9OpenQuiz=quiz;
+ globalThis.mk9RenderGrade=renderGrade;
+ globalThis.mk9OpenTopic=openNineTopic;
  const prevExtra=mk854ExtraRouteRenderer;
  mk854ExtraRouteRenderer=route=>{
   if(route.screen==="grade9-review"){renderGrade();return true;}
   if(route.screen==="grade9-topic"&&topic(route.topicId)){renderGrade();showTopic(route.topicId);return true;}
   return prevExtra(route);
  };
- homeDashboardActions["grade-9"]=()=>mk854PushAndRender({screen:"grade9-review"},renderGrade);
- homeDashboardActions["mk9-home"]=()=>renderHome();
- mainView.addEventListener("click",event=>{
-  const button=event.target.closest("[data-mk9-topic]");
-  if(button)mk854PushAndRender({screen:"grade9-topic",topicId:button.dataset.mk9Topic},()=>showTopic(button.dataset.mk9Topic));
- });
+ const prevOpenGrade=openGrade;
+ openGrade=function(grade){
+  if(Number(grade)!==9)return prevOpenGrade.apply(this,arguments);
+  if(mk854Restoring)return renderGrade();
+  return mk854PushAndRender({screen:"grade",grade:9},renderGrade);
+ };
+ homeDashboardActions["grade-9"]=()=>openGrade(9);
  globalThis.mk9MountHomeTile=grid=>{
   if(grid.querySelector("#mk9Progress"))return;
   grid.insertAdjacentHTML("beforeend",`<section class="grade-card g7-card"><div class="grade-ico">${gradeBookIcon(9,false)}</div><h2>9 КЛАСС</h2><p>${types.join(" • ")}.</p><div class="grade-summary" id="mk9Progress">${gradeSummary()}</div><button class="btn primary" data-home-action="grade-9">Открыть 9 класс</button></section>`);

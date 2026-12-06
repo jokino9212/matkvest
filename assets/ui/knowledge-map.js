@@ -7377,7 +7377,7 @@ const hr = { class: "knowledge-card-title" }, yr = { class: "knowledge-card-sub"
         l("section", Nb, [
           l("div", null, [
             l("strong", null, a(e.model.overall), 1),
-            n[0] || (n[0] = l("div", { class: "mk19f-small" }, "По доступным темам всех восьми классов", -1))
+            n[0] || (n[0] = l("div", { class: "mk19f-small" }, "По доступным темам всех классов", -1))
           ]),
           l("strong", null, a(e.model.percent) + "%", 1)
         ]),
