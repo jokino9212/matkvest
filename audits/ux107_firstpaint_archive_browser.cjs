@@ -32,8 +32,8 @@ const output='audits/ux107_firstpaint_archive_output';fs.mkdirSync(output,{recur
     added:ids.map(id=>({id,icon:p.find(x=>x.id===id)?.icon||''})),
     badgeInHead:document.querySelector('head #mk-ux106-profile-badge-sizes')!==null,
     build:document.querySelector('meta[name="matkvest-release"]')?.content};
-  },{original,ids:newItems.map(x=>x.id)});
-  assert.equal(initial.length,31,'Lost or duplicate pet IDs');
+  },{original,ids:[...newItems.map(x=>x.id),"pet_pickle"]});
+  assert.equal(initial.length,32,'Lost or duplicate pet IDs');
   assert(initial.badgeInHead&&initial.build==='v107');
   for(const p of [...initial.originals,...initial.added]){
    assert(p.icon.includes('assets/source/pets/'+p.id+'.webp'),'Stale emoji or missing first-paint original art '+p.id);

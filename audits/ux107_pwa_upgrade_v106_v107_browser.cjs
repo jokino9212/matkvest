@@ -155,14 +155,14 @@ async function scenario(browser, origin, width) {
     assert(online.cacheController,'v107 worker does not control app');
 
 
-    assert.equal(online.petCount,31,'Not 30 + default after v107 upgrade');
+    assert.equal(online.petCount,32,'Not 31 + default after the catalog upgrade');
     assert(online.oldPetIcon.includes('assets/source/pets/pet_cat.webp'), 'Purchased old pet reverted to emoji on upgrade');
     assert(online.newPetIcon.includes('assets/source/pets/pet_axolotl.webp'),'New pet missing on upgrade');
     // Repeated reloads at the same origin must not revert original pet artwork.
     for(let count=0;count<3;count++){
       await reloadApp(page,{waitUntil:'domcontentloaded'});
       const current=await inspectActivatedBuild(page);
-      assert.equal(current.petCount,31,'Pet vanished on reload '+count);
+      assert.equal(current.petCount,32,'Pet vanished on reload '+count);
       assert(current.oldPetIcon.includes('assets/source/pets/pet_cat.webp'),'Reload returned old art '+count);
       assert(current.newPetIcon.includes('assets/source/pets/pet_axolotl.webp'),'Reload returned stale shop '+count);
       assert.equal(current.profileId,seeded.a);
@@ -180,7 +180,7 @@ async function scenario(browser, origin, width) {
     assert.equal(offline.draft,started.id);
     assert(offline.draftUsable,'Offline upgrade lost pending attempt');
     assert.equal(offline.progress,2);
-    assert.equal(offline.petCount,31);
+    assert.equal(offline.petCount,32);
     assert(offline.oldPetIcon.includes('assets/source/pets/pet_cat.webp'));
     assert(offline.newPetIcon.includes('assets/source/pets/pet_axolotl.webp'));
 

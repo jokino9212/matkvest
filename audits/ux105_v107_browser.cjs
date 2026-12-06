@@ -43,11 +43,11 @@ for(const width of [320,390,768,1280]){
   return {entries,categories:[all.length,SHOP_CATALOG.avatars.length,SHOP_CATALOG.badges.length,SHOP_CATALOG.stickers.length]};
  },m.items);
  // v305 added exactly one king avatar; all other counts stay strict.
- assert.deepEqual(catalog.categories,[31,65,50,40],'Wrong catalog cardinality');
+ assert.deepEqual(catalog.categories,[32,65,50,40],'Wrong catalog cardinality');
  assert.equal(await page.evaluate(()=>SHOP_CATALOG.avatars.filter(x=>x.id==='avatar_clash_king').length),1,'Missing or duplicate king avatar');
  assert.deepEqual(catalog.entries.slice(0,21),old,'Any legacy pet metadata changed');
- assert.deepEqual(new Set(catalog.entries.map(x=>x.id)).size,31,'Duplicate new item ID');
- assert.deepEqual(catalog.entries.slice(21).map(x=>x.id),m.items.map(x=>x.id),'New pet ordering/IDs wrong');
+ assert.deepEqual(new Set(catalog.entries.map(x=>x.id)).size,32,'Duplicate new item ID');
+ assert.deepEqual(catalog.entries.slice(21).map(x=>x.id),[...m.items.map(x=>x.id),"pet_pickle"],'New pet ordering/IDs wrong');
  for(const item of m.items){
   const existing=catalog.entries.find(x=>x.id===item.id);
   for(const field of ['id','name','price','rarity','level','rewardOnly'])assert.equal(existing[field],item[field],item.id+'/'+field);
@@ -84,7 +84,7 @@ for(const width of [320,390,768,1280]){
  'Equipped new pet missing in leaderboard');
  assert(!await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+2),'Document overflow');
  assert.deepEqual(errors,[],'JS runtime errors');
- report.push({width,newPets:10,fullCatalog:31,collectionNewPets:collected.length,leaderboard:true,fullscreenChecked:width===320,jsErrors:0});
+ report.push({width,newPets:10,fullCatalog:32,collectionNewPets:collected.length,leaderboard:true,fullscreenChecked:width===320,jsErrors:0});
  console.log('UX105_V107_FULL_CATALOG_PASS',JSON.stringify(report.at(-1)));
  await page.close();
 }
