@@ -44,6 +44,11 @@ if 'const SCRIPT_HASHES = ' in source:
     if b'const knowledgeMapUrl' in script_html and len(knowledge_map) != 1:
         raise SystemExit("ERROR: expected one versioned knowledge map module")
     scripts.extend(knowledge_map)
+    grade9 = re.findall(rb'<script src="(g9-(?:bank|runtime)-review\.js)\?v=(\d+)"(?: [a-z0-9-]+="[a-f0-9]{64}")*></script>', script_html)
+    if b'g9-bank-review.js' in script_html or b'g9-runtime-review.js' in script_html:
+        if [name for name, _ in grade9] != [b'g9-bank-review.js', b'g9-runtime-review.js']:
+            raise SystemExit("ERROR: expected both Grade 9 scripts, once and in parser order")
+        scripts.extend(grade9)
     version = cache_name.rsplit('v', 1)[-1].encode()
     if any(stamp != version for _, stamp in scripts):
         raise SystemExit("ERROR: script versions differ from the worker cache")

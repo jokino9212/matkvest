@@ -4358,7 +4358,7 @@ const hr = { class: "knowledge-card-title" }, yr = { class: "knowledge-card-sub"
     actions: { type: Object, required: !0 }
   },
   setup(e) {
-    const s = e, n = Array.from({ length: 8 }, (v, h) => h + 1), t = [
+    const s = e, n = Array.from({ length: 9 }, (v, h) => h + 1), t = [
       ["all", "Все"],
       ["weak", "🔴 Слабые"],
       ["unstable", "🟡 Нестабильные"],

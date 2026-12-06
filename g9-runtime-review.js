@@ -1,0 +1,176 @@
+/* Grade 9 release candidate only; keeps existing lesson rendering and storage. */
+(() => {
+ "use strict";
+ const content=globalThis.MK9_BANK;
+ const topic=(id)=>Object.hasOwn(content.topics,id)?content.topics[id]:null;
+ const ids=Object.keys(content.topics),types=["Алгебра","Геометрия","Вероятность и статистика"];
+ const completed=()=>ids.reduce((n,id)=>n+completedStages(id),0);
+ const gradeSummary=()=>`Этапов: ${completed()}/${ids.length*3}`;
+ const oldStats=stats;
+ stats=function(){const result=oldStats.apply(this,arguments);const el=document.getElementById("mk9Progress");if(el)el.textContent=gradeSummary();return result;};
+ const prevFresh=freshQuiz;
+ freshQuiz=function(id){
+  const entry=topic(id);if(!entry)return prevFresh.apply(this,arguments);
+  const stage=activeDifficulty(), pos=blockSession?.done||0,slot=entry[1][stage][pos];
+  if(!slot)throw Error("MatKvest 9: invalid stage position");
+  if(!blockSession?.mk9Picks){
+   const slots=entry[1][stage],plan=shuffleOptions(slots.map((_,i)=>i%2));
+   const candidates=slots.map((variants,index)=>shuffleOptions(variants.map((_,j)=>j)
+       .filter(j=>variants[j][4]===null||variants[j][4]===plan[index])));
+   const selected=[],owner=new Map();
+   function reserve(index,seen){
+    for(const j of candidates[index]){
+     const prompt=slots[index][j][0];
+     if(seen.has(prompt))continue;
+     seen.add(prompt);
+     if(!owner.has(prompt)||reserve(owner.get(prompt),seen)){
+      owner.set(prompt,index);selected[index]=j;return true;
+     }
+    }
+    return false;
+   }
+   if(!slots.every((_,j)=>reserve(j,new Set())))throw Error("MatKvest 9: duplicate training block");
+   blockSession.mk9Picks=selected;
+  }
+  const picked=slot[blockSession.mk9Picks[pos]];
+  // A saved attempt reuses its exact task order after restart.
+  const maker=()=>questionFrom(id,stage,picked);
+  const q=maker();registerSignature(q.sig);q._signature=q.sig;return q;
+ };
+ function questionFrom(id,stage,picked){
+   const [prompt,solution,mode,answer,,visuals]=picked;
+   const signature=id+":"+stage+":"+prompt,html=visuals?esc(visuals[0])+"<br>"+visuals[1]:esc(prompt),
+         explain=esc(solution)+(visuals?.[2]?"<br>"+visuals[2]:"");
+   if(mode==="number")return g6NumberInputQuestion(html,answer,explain,signature);
+   if(mode==="coordinate")return g6CoordinateInputQuestion(html,answer[0],answer[1],explain,signature);
+   if(mode==="multi")return g6MultiInputQuestion(html,answer,explain,signature);
+   if(mode==="choice")return g7StrictChoice(html,esc(answer.labels[answer.index]),
+          answer.labels.filter((_,i)=>i!==answer.index).map(esc),explain,signature);
+   throw Error("MatKvest 9: invalid question format");
+ }
+
+ const meta=new Map;
+ for(const [course,chapters] of content.chapters)
+  for(const [group,keys] of chapters)
+   for(const id of keys)meta.set(id,{key:id,grade:9,topicId:id.slice(3),title:topic(id)[0],
+     group:course+" • "+group,course,courseTitle:course,kind:"quiz",implemented:true,
+     rendererType:"quiz",order:meta.size});
+ function scopedQuestion(target,exclude){
+  const id=String(target.key||("g9:"+String(target.topicId).replace(/^g9:/,"")));
+  const stage=target.stageIndex,entry=topic(id);
+  if(!entry||![0,1,2].includes(stage))throw Error("MatKvest 9: invalid review topic");
+  const rows=entry[1][stage].flat();
+  const candidates=exclude?rows.filter(v=>id+":"+stage+":"+v[0]!==exclude):rows;
+  return questionFrom(id,stage,candidates[ri(0,candidates.length-1)]);
+ }
+ const oldMeta=analyticsTopicMeta;
+ analyticsTopicMeta=function(id){return meta.get(String(id))??oldMeta.apply(this,arguments);};
+ const oldKeys=analyticsCoreKeys;
+ analyticsCoreKeys=function(){return [...oldKeys.apply(this,arguments),...ids];};
+ const oldTeacherKeys=teacherGradeTopicKeys;
+ teacherGradeTopicKeys=function(g){return Number(g)===9?ids.slice():oldTeacherKeys.apply(this,arguments);};
+ const oldSections=knowledgeGradeSections;
+ knowledgeGradeSections=function(g){
+  return Number(g)===9?content.chapters.map(([title,chapters],i)=>({id:"g9-review-"+i,title,desc:"",
+      keys:chapters.flatMap(([,ks])=>ks)})):oldSections.apply(this,arguments);
+ };
+ const oldWeak=weakQuestion;
+ weakQuestion=function(t){
+  if(Number(t.grade)!==9)return oldWeak.apply(this,arguments);
+  return freshCandidate(()=>scopedQuestion(t),q=>"weaktopic:"+q.sig,180);
+ };
+ const oldErrors=freshErrorQuiz;
+ freshErrorQuiz=function(t){
+  if(Number(t.grade)!==9)return oldErrors.apply(this,arguments);
+  return freshCandidate(()=>scopedQuestion(t,t.questionSignature),q=>"errorwork:"+q.sig,180);
+ };
+ const oldControl=controlQuestion;
+ controlQuestion=function(t){
+  if(Number(t.grade)!==9)return oldControl.apply(this,arguments);
+  return freshControlCandidate(()=>scopedQuestion(t),q=>q.sig,t,200);
+ };
+ const oldTeacherSummary=buildTeacherStudentSummary;
+ buildTeacherStudentSummary=function(name,profile){
+  const out=oldTeacherSummary.apply(this,arguments), progress=teacherCourseProgress(profile,9);
+  return {...out,grade9Progress:progress.percent,hasG9:progress.done>0||
+      (profile?.attemptHistory||[]).some(a=>Number(a.grade)===9)};
+ };
+ const oldTeacherFilter=teacherStudentPassesFilter;
+ teacherStudentPassesFilter=function(s){return teacherListFilter==="g9"?s.hasG9:oldTeacherFilter.apply(this,arguments);};
+ const oldReport=buildStudentReportData;
+ buildStudentReportData=function(raw,opts){
+  const out=oldReport.apply(this,arguments);if(out.error)return out;
+  const profile=reportCloneProfile(raw);
+  out.courseProgress.g9=teacherCourseProgress(profile,9);
+  out.courseProgress.g9Stages=teacherStageBreakdown(profile,9);
+  out.courseProgress.g9Sections=knowledgeGradeSections(9).map(({title,keys})=>({title,...teacherCourseProgress(profile,9,keys)}));
+  out.knowledge.g9=buildKnowledgeMapData(profile,9);
+  return out;
+ };
+ const oldKnowledgeHtml=reportKnowledgeGradeHtml;
+ reportKnowledgeGradeHtml=function(data,g){
+  if(Number(g)!==9)return oldKnowledgeHtml.apply(this,arguments);
+  const model=studentReportKnowledgeModel(data,9);
+  if(!model.started)return `<div class="report-empty">${esc(model.empty)}</div>`;
+  return `<div class="report-grade-title"><h3>${model.icon} 9 класс</h3><span>${esc(model.caption)}</span></div><div class="report-knowledge-grid">${model.topics.map(t=>`<div class="report-topic-chip ${esc(t.tone)}"><b>${esc(t.title)}</b><small>${esc(t.description)}</small></div>`).join("")}</div>`;
+ };
+ const oldCourseHtml=reportCourseCardHtml;
+ reportCourseCardHtml=function(data,g){
+  if(Number(g)!==9)return oldCourseHtml.apply(this,arguments);
+  const model=studentReportCourseModel(data,9);
+  return `<div class="report-course-card"><div class="report-course-head"><b>${model.icon} 9 класс</b><strong>${esc(model.status)}</strong></div><div class="report-stage-line">${model.stages.map(s=>`<span>${esc(s)}</span>`).join("")}</div>${model.sections.map(s=>`<div class="report-section-line"><span>${esc(s.title)}</span><b>${esc(s.value)}</b></div>`).join("")}</div>`;
+ };
+ const prevAttemptTitle=attemptTitle;
+ attemptTitle=function(id){const entry=topic(id);return entry?"9 класс • "+entry[0]:prevAttemptTitle.apply(this,arguments);};
+ const prevTitle=quizTitleForId;
+ quizTitleForId=function(id){return topic(id)?.[0]??prevTitle.apply(this,arguments);};
+ const prevRenderTopics=renderTopics;
+ renderTopics=function(){if(currentGrade===9)return renderGrade();return prevRenderTopics.apply(this,arguments);};
+ function renderGrade(){
+  currentGrade=9;
+  const topics=content.chapters.map(([subject,chapters])=>`<section class="g7-course"><div class="grade-head"><h2>${esc(subject)}</h2></div>${
+    chapters.map(([chapter,names])=>`<section class="g6-group"><div class="grade-head"><h2>${esc(chapter)}</h2><span class="badge">${names.length} тем</span></div><div class="grid">${names.map(id=>`<button type="button" class="topic g7-card ready" data-mk9-topic="${esc(id)}"><span class="ico">9</span><strong>${esc(topic(id)[0])}</strong><small>${completedStages(id)} / 3</small></button>`).join("")}</div></section>`).join("")}</section>`).join("");
+  mainView.innerHTML=`<div class="home-back-row"><button class="home-back-btn" data-home-action="mk9-home">← Главный экран</button></div><section class="grade-hero"><div><h1>Математика 9 класса</h1><p>${types.join(" • ")}.</p></div><span class="badge">${gradeSummary()}</span></section>${topics}`;
+  scrollTo(0,0);
+ }
+ function theory(id){
+  const ex=topic(id)[1][0][0][0];
+  return `<b>Пример</b><br>${esc(ex[0])}<br><br><b>Разбор</b><br>${esc(ex[1])}`;
+ }
+ function showTopic(id){
+  if(!topic(id))return;
+  openStagePicker(id,topic(id)[0],"9",index=>start(id,index),{
+   theoryOverride:theory(id),
+   ...(topic(id)[1][1][0][0][4]!==null?{descriptions:["Базовые задания.","Разные постановки задачи.","Обратные и многошаговые задачи."]}:{})
+  });
+ }
+ function start(id,index){
+  if(!topic(id)||!stageUnlocked(id,index))return;
+  beginBlock(id,index,"g9quiz");
+  quiz(id);
+ }
+ function quiz(id,render=nextQ){
+  qid=id;currentGrade=9;
+  showSchoolAttempt("9 класс • "+topic(id)[0],{lesson:theory(id)});
+  render();
+ }
+ globalThis.mk9StartStage=start;
+ globalThis.mk9ShowTopic=showTopic;
+ globalThis.mk9OpenQuiz=quiz;
+ const prevExtra=mk854ExtraRouteRenderer;
+ mk854ExtraRouteRenderer=route=>{
+  if(route.screen==="grade9-review"){renderGrade();return true;}
+  if(route.screen==="grade9-topic"&&topic(route.topicId)){renderGrade();showTopic(route.topicId);return true;}
+  return prevExtra(route);
+ };
+ homeDashboardActions["grade-9"]=()=>mk854PushAndRender({screen:"grade9-review"},renderGrade);
+ homeDashboardActions["mk9-home"]=()=>renderHome();
+ mainView.addEventListener("click",event=>{
+  const button=event.target.closest("[data-mk9-topic]");
+  if(button)mk854PushAndRender({screen:"grade9-topic",topicId:button.dataset.mk9Topic},()=>showTopic(button.dataset.mk9Topic));
+ });
+ globalThis.mk9MountHomeTile=grid=>{
+  if(grid.querySelector("#mk9Progress"))return;
+  grid.insertAdjacentHTML("beforeend",`<section class="grade-card g7-card"><div class="grade-ico">${gradeBookIcon(9,false)}</div><h2>9 КЛАСС</h2><p>${types.join(" • ")}.</p><div class="grade-summary" id="mk9Progress">${gradeSummary()}</div><button class="btn primary" data-home-action="grade-9">Открыть 9 класс</button></section>`);
+ };
+})();
