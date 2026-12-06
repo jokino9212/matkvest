@@ -54,6 +54,11 @@ if 'const SCRIPT_HASHES = ' in source:
         if [name for name, _ in grade10] != [b'g10-bank-preview.js', b'g10-runtime-preview.js']:
             raise SystemExit("ERROR: expected both Grade 10 preview scripts in parser order")
         scripts.extend(grade10)
+    grade11 = re.findall(rb'<script src="(g11-(?:bank|runtime)-preview\.js)\?v=(\d+)"></script>', script_html)
+    if b'g11-bank-preview.js' in script_html or b'g11-runtime-preview.js' in script_html:
+        if [name for name, _ in grade11] != [b'g11-bank-preview.js', b'g11-runtime-preview.js']:
+            raise SystemExit("ERROR: expected both Grade 11 preview scripts in parser order")
+        scripts.extend(grade11)
     version = cache_name.rsplit('v', 1)[-1].encode()
     if any(stamp != version for _, stamp in scripts):
         raise SystemExit("ERROR: script versions differ from the worker cache")
