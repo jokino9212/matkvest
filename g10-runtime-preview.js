@@ -11,11 +11,20 @@
  const prevFresh=freshQuiz;
  freshQuiz=function(id){
   const entry=topic(id);if(!entry)return prevFresh.apply(this,arguments);
-  const stage=activeDifficulty(), pos=blockSession?.done||0,pool=entry[1][stage];
-  if(!blockSession||!pool||pos>=blockSession.total)throw Error("MatKvest 10: invalid stage position");
+  const stage=activeDifficulty(), pos=blockSession?.done||0;
+  if(!blockSession||pos>=blockSession.total)throw Error("MatKvest 10: invalid stage position");
+  const lastPreview=content.previousLayouts?.[id]?.[stage]??entry[1][stage];
+  const old=content.previousStages[id]?.[stage]??lastPreview;
+  const pool=blockSession.mk10PoolRev===content.revision?entry[1][stage]:
+     blockSession.mk10PoolRev==="grade10-levels-2"?lastPreview:old;
+  if(!pool)throw Error("MatKvest 10: stage pool missing");
   if(!blockSession.mk10Picks){
    const order=shuffleOptions(Array.from({length:blockSession.total},(_,i)=>i%2));
-   const candidates=[0,1].map(f=>shuffleOptions(pool.map((row,j)=>row[4]===f?j:-1).filter(j=>j>=0)));
+   const candidates=[0,1].map(f=>{
+     const items=pool.map((row,j)=>row[4]===f?j:-1).filter(j=>j>=0);
+     const seen=j=>wasRecent(id+":"+stage+":"+pool[j][0]);
+     return [...shuffleOptions(items.filter(seen)),...shuffleOptions(items.filter(j=>!seen(j)))];
+   });
    blockSession.mk10Picks=order.map(f=>candidates[f].pop());
   }
   const picked=pool[blockSession.mk10Picks[pos]];
@@ -23,7 +32,7 @@
   const maker=()=>questionFrom(id,stage,picked);
   const q=maker();registerSignature(q.sig);q._signature=q.sig;return q;
  };
- const mathText=value=>esc(value).replace(/(?<![\d/])(\d+)\/(\d+)(?![\d/])/g,(_,n,d)=>frac(n,d));
+ const mathText=value=>esc(value).replace(/(?<![\d.,/])1(?=(?:x|y|u|v|X|Y|sin|cos|tg)\b)/g,"").replace(/\^\(([^()<>]{1,14})\)/g,(_,power)=>"<sup>"+power+"</sup>").replace(/(?<![\d/])(\d+)\/(\d+)(?![\d/])/g,(_,n,d)=>frac(n,d));
  function questionFrom(id,stage,picked){
    const [prompt,solution,mode,answer,,visuals]=picked;
    const signature=id+":"+stage+":"+prompt,html=visuals?esc(visuals[0])+"<br>"+visuals[1]:mathText(prompt),
@@ -166,18 +175,19 @@
  }
  function theory(id){
   const ex=topic(id)[1][0][0];
-  return `<b>Пример</b><br>${mathText(ex[0])}<br><br><b>Разбор</b><br>${mathText(ex[1])}`;
+  return `<b>Учебный пример</b><br>${mathText(ex[0])}<br><br><b>Разбор учебного примера</b><br>${mathText(ex[1])}`;
  }
  function showTopic(id){
   if(!topic(id))return;
   openStagePicker(id,topic(id)[0],"",index=>start(id,index),{
    theoryOverride:theory(id),
-   ...(topic(id)[1][1][0][4]!==null?{descriptions:["Базовые задания.","Разные постановки задачи.","Обратные и многошаговые задачи."]}:{})
+   ...(topic(id)[1][1][0][4]!==null?{descriptions:["Один основной приём.","Другая постановка или дополнительное действие.","Обратная задача или два привычных шага."]}:{})
   });
  }
  function start(id,index){
   if(!topic(id)||!stageUnlocked(id,index))return;
   beginBlock(id,index,"g10quiz");
+  blockSession.mk10PoolRev=content.revision;
   quiz(id);
  }
  function quiz(id,render=nextQ){

@@ -13,8 +13,10 @@
   const entry=topic(id);if(!entry)return prevFresh.apply(this,arguments);
   const stage=activeDifficulty(), pos=blockSession?.done||0;
   if(!blockSession||pos>=blockSession.total)throw Error("MatKvest 11: invalid stage position");
-  const pool=blockSession.mk11PoolRev!==content.revision&&stage>0&&content.previousStages[id]
-     ?content.previousStages[id][stage-1]:entry[1][stage];
+  const lastPublished=content.previousLayouts?.[id]?.[stage]??entry[1][stage];
+  const old=stage>0&&content.previousStages[id]?.[stage-1]||lastPublished;
+  const pool=blockSession.mk11PoolRev===content.revision?entry[1][stage]:
+     blockSession.mk11PoolRev==="levels-2"?lastPublished:old;
   if(!pool)throw Error("MatKvest 11: stage pool missing");
   if(!blockSession.mk11Picks){
    const order=shuffleOptions(Array.from({length:blockSession.total},(_,i)=>i%2));
@@ -30,7 +32,7 @@
   const maker=()=>questionFrom(id,stage,picked);
   const q=maker();registerSignature(q.sig);q._signature=q.sig;return q;
  };
- const mathText=value=>esc(value).replace(/log_\((1\/\d+)\)/g,(_,base)=>"log<sub>"+base+"</sub>").replace(/log_(\d+)/g,(_,base)=>"log<sub>"+base+"</sub>").replace(/\^\(([^()<>]{1,14})\)/g,(_,power)=>"<sup>"+power+"</sup>").replace(/(?<![\d/])(\d+)\/(\d+)(?![\d/])/g,(_,n,d)=>frac(n,d));
+ const mathText=value=>esc(value).replace(/(?<![\d.,/])1(?=(?:x|y|u|v|X|Y|sin|cos|tg)\b)/g,"").replace(/\b0π\/\d+/g,"0").replace(/log_\((1\/\d+)\)/g,(_,base)=>"log<sub>"+base+"</sub>").replace(/log_(\d+|[a-z])(?=\()/g,(_,base)=>"log<sub>"+base+"</sub>").replace(/\^\(([^()<>]{1,14})\)/g,(_,power)=>"<sup>"+power+"</sup>").replace(/(?<![\d/])(\d+)\/(\d+)(?![\d/])/g,(_,n,d)=>frac(n,d));
  function questionFrom(id,stage,picked){
    const [prompt,solution,mode,answer,,visuals]=picked;
    const signature=id+":"+stage+":"+prompt,html=visuals?esc(visuals[0])+"<br>"+visuals[1]:mathText(prompt),
@@ -176,7 +178,7 @@
  }
  function theory(id){
   const ex=topic(id)[1][0][0];
-  return `<b>Пример</b><br>${mathText(ex[0])}${ex[5]?.[1]?"<br>"+ex[5][1]:""}<br><br><b>Разбор</b><br>${mathText(ex[1])}`;
+  return `<b>Учебный пример</b><br>${mathText(ex[0])}${ex[5]?.[1]?"<br>"+ex[5][1]:""}<br><br><b>Разбор учебного примера</b><br>${mathText(ex[1])}`;
  }
  function showTopic(id){
   if(!topic(id))return;
