@@ -8,10 +8,54 @@
  const gradeSummary=()=>`Этапов: ${completed()}/${ids.length*3}`;
  const oldStats=stats;
  stats=function(){const result=oldStats.apply(this,arguments);const el=document.getElementById("mk9Progress");if(el)el.textContent=gradeSummary();return result;};
+ const detailed = (id,stage)=>content.detailedPractice?.[id]?.[stage]||null;
+ const detailedIndex=new Map();
+ function detailedPlan(id, stage, count){
+  const rows=detailed(id,stage);
+  if(!rows)throw Error("MatKvest 9: detailed curriculum missing");
+  const key=id+":"+stage, sig=row=>key+":"+row[0];
+  if(!detailedIndex.has(key)){
+   const map=new Map;for(const family of rows)for(const row of family)map.set(sig(row),row);
+   detailedIndex.set(key,map);
+  }
+  const seen=new Map(historyList().map((v,i)=>[v,i]));
+  const available=shuffleOptions(rows.map(group=>({
+   rows:shuffleOptions(group.slice()).sort((a,b)=>(seen.has(sig(a))?60-seen.get(sig(a)):0)-(seen.has(sig(b))?60-seen.get(sig(b)):0)),
+   uses:0
+  })));
+  const selected=[];
+  let previous=null;
+  while(selected.length<count){
+   const possible=available.filter(x=>x.rows.length);
+   if(!possible.length)throw Error("MatKvest 9: detailed practice pool exhausted");
+   const newOnly=possible.filter(x=>!seen.has(sig(x.rows[0])));
+   // The opening round samples different structures; later prefer fresh exercises with the same spread.
+   const least=Math.min(...possible.map(x=>x.uses));
+   const needSpread=selected.length<Math.min(3,rows.length);
+   const candidates=needSpread?possible.filter(x=>x.uses===least):(newOnly.length?newOnly:possible);
+   candidates.sort((a,b)=>Number(a===previous)-Number(b===previous)||
+    (a.uses-b.uses)||Number(seen.has(sig(a.rows[0])))-Number(seen.has(sig(b.rows[0]))));
+   const next=candidates[0];
+   selected.push(sig(next.rows.shift()));next.uses++;previous=next;
+  }
+  return selected;
+ }
+ function detailedQuestion(id,stage,pos){
+  const key=id+":"+stage, rows=detailed(id,stage);
+  if(!blockSession.mk9DetailedPicks)blockSession.mk9DetailedPicks=detailedPlan(id,stage,blockSession.total);
+  if(!detailedIndex.has(key)){
+   const map=new Map();for(const family of rows)for(const row of family)map.set(key+":"+row[0],row);
+   detailedIndex.set(key,map);
+  }
+  const row=detailedIndex.get(key).get(blockSession.mk9DetailedPicks[pos]);
+  if(!row)throw Error("MatKvest 9: saved detailed exercise unavailable");
+  const q=questionFrom(id,stage,row);registerSignature(q.sig);q._signature=q.sig;return q;
+ }
  const prevFresh=freshQuiz;
  freshQuiz=function(id){
   const entry=topic(id);if(!entry)return prevFresh.apply(this,arguments);
   const stage=activeDifficulty(), pos=blockSession?.done||0,slot=entry[1][stage][pos];
+  if(blockSession?.mk9PracticeVersion===2&&detailed(id,stage))return detailedQuestion(id,stage,pos);
   if(!slot)throw Error("MatKvest 9: invalid stage position");
   if(!blockSession?.mk9Picks){
    const slots=entry[1][stage],plan=shuffleOptions(slots.map((_,i)=>i%2));
@@ -79,7 +123,7 @@
   const id=String(target.key||("g9:"+String(target.topicId).replace(/^g9:/,"")));
   const stage=target.stageIndex,entry=topic(id);
   if(!entry||![0,1,2].includes(stage))throw Error("MatKvest 9: invalid review topic");
-  const rows=[...entry[1][stage].flat(),...(content.practiceEdits?.[id]?.[stage]?[content.practiceEdits[id][stage]]:[])];
+  const rows=detailed(id,stage)?.flat()||entry[1][stage].flat();
   const candidates=exclude?rows.filter(v=>id+":"+stage+":"+v[0]!==exclude):rows;
   return questionFrom(id,stage,candidates[ri(0,candidates.length-1)]);
  }
@@ -196,12 +240,12 @@
   scrollTo(0,0);
  }
  function theory(id){
-  const card=content.lessonCards?.[id];
+  const card=content.detailedLessons?.[id]||content.lessonCards?.[id];
   if(!card){
    const [prompt,solution]=topic(id)[1][0][0][0];
    return `<b>Пример</b><br>${esc(prompt)}<br><br><b>Разбор</b><br>${esc(solution)}`;
   }
-  const blocks=[["Правило простыми словами",card.rule],["Пример",card.prompt],
+  const blocks=[["Правило простыми словами",card.rule],...(card.steps?[["Как действовать",card.steps]]:[]),["Пример",card.prompt],
    ["Как решить",card.solution],["Ответ",card.answer],["Частая ошибка",card.mistake]];
   return blocks.map(([title,body])=>`<b>${title}</b><br>${esc(body)}`).join("<br><br>");
  }
@@ -215,7 +259,7 @@
  function start(id,index){
   if(!topic(id)||!stageUnlocked(id,index))return;
   beginBlock(id,index,"g9quiz");
-  blockSession.mk9PracticeVersion=1;
+  blockSession.mk9PracticeVersion=detailed(id,index)?2:1;
   quiz(id);
  }
  function quiz(id,render=nextQ){
