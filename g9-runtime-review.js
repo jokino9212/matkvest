@@ -1,4 +1,4 @@
-/* Grade 9 release candidate only; keeps existing lesson rendering and storage. */
+/* Grade 9 lessons and practice. Keep legacy slots and restore IDs unchanged. */
 (() => {
  "use strict";
  const content=globalThis.MK9_BANK;
@@ -17,6 +17,25 @@
    const slots=entry[1][stage],plan=shuffleOptions(slots.map((_,i)=>i%2));
    const candidates=slots.map((variants,index)=>shuffleOptions(variants.map((_,j)=>j)
        .filter(j=>variants[j][4]===null||variants[j][4]===plan[index])));
+   const family = row=>row[4]??(row[0].replace(/[−-]?\d+(?:[.,]\d+)?/g,"#"));
+   const novel=blockSession.mk9PracticeVersion===1&&content.practiceEdits?.[id]?.[stage];
+   if(novel && candidates.length>1){
+    const seen=new Map(historyList().map((sig,i)=>[sig,i]));
+    const priority=(row)=>seen.has(id+":"+stage+":"+row[0])?60-seen.get(id+":"+stage+":"+row[0]):0;
+    candidates.forEach((choices,i)=>choices.sort((a,b)=>priority(slots[i][a])-priority(slots[i][b])));
+    const hasNovel=!seen.has(id+":"+stage+":"+novel[0]);
+    const place=hasNovel?ri(0,candidates.length-1):-1;
+    if(hasNovel)blockSession.mk9NewIndex=place;
+    // When available, give the first two remaining slots different legacy task families.
+    const positions=candidates.map((_,i)=>i).filter(i=>i!==place);
+    const [a,b]=positions;
+    if(b!==undefined){
+     const pair=candidates[a].flatMap(aj=>candidates[b]
+      .filter(bj=>family(slots[a][aj])!==family(slots[b][bj])).map(bj=>[aj,bj]))[0];
+     if(pair){candidates[a]=[pair[0],...candidates[a].filter(j=>j!==pair[0])];
+     candidates[b]=[pair[1],...candidates[b].filter(j=>j!==pair[1])];}
+    }
+   }
    const selected=[],owner=new Map();
    function reserve(index,seen){
     for(const j of candidates[index]){
@@ -32,7 +51,8 @@
    if(!slots.every((_,j)=>reserve(j,new Set())))throw Error("MatKvest 9: duplicate training block");
    blockSession.mk9Picks=selected;
   }
-  const picked=slot[blockSession.mk9Picks[pos]];
+  const fresh=blockSession.mk9PracticeVersion===1&&pos===blockSession.mk9NewIndex;
+  const picked=(fresh&&content.practiceEdits?.[id]?.[stage])||slot[blockSession.mk9Picks[pos]];
   // A saved attempt reuses its exact task order after restart.
   const maker=()=>questionFrom(id,stage,picked);
   const q=maker();registerSignature(q.sig);q._signature=q.sig;return q;
@@ -41,7 +61,7 @@
    const [prompt,solution,mode,answer,,visuals]=picked;
    const signature=id+":"+stage+":"+prompt,html=visuals?esc(visuals[0])+"<br>"+visuals[1]:esc(prompt),
          explain=esc(solution)+(visuals?.[2]?"<br>"+visuals[2]:"");
-   if(mode==="number")return g6NumberInputQuestion(html,answer,explain,signature);
+   if(mode==="number")return g6NumberInputQuestion(html,answer,explain,signature,{inputHint:"Введи число. Дробь можно записать через /, например 2/3."});
    if(mode==="coordinate")return g6CoordinateInputQuestion(html,answer[0],answer[1],explain,signature);
    if(mode==="multi")return g6MultiInputQuestion(html,answer,explain,signature);
    if(mode==="choice")return g7StrictChoice(html,esc(answer.labels[answer.index]),
@@ -59,7 +79,7 @@
   const id=String(target.key||("g9:"+String(target.topicId).replace(/^g9:/,"")));
   const stage=target.stageIndex,entry=topic(id);
   if(!entry||![0,1,2].includes(stage))throw Error("MatKvest 9: invalid review topic");
-  const rows=entry[1][stage].flat();
+  const rows=[...entry[1][stage].flat(),...(content.practiceEdits?.[id]?.[stage]?[content.practiceEdits[id][stage]]:[])];
   const candidates=exclude?rows.filter(v=>id+":"+stage+":"+v[0]!==exclude):rows;
   return questionFrom(id,stage,candidates[ri(0,candidates.length-1)]);
  }
@@ -176,19 +196,26 @@
   scrollTo(0,0);
  }
  function theory(id){
-  const ex=topic(id)[1][0][0][0];
-  return `<b>Пример</b><br>${esc(ex[0])}<br><br><b>Разбор</b><br>${esc(ex[1])}`;
+  const card=content.lessonCards?.[id];
+  if(!card){
+   const [prompt,solution]=topic(id)[1][0][0][0];
+   return `<b>Пример</b><br>${esc(prompt)}<br><br><b>Разбор</b><br>${esc(solution)}`;
+  }
+  const blocks=[["Правило простыми словами",card.rule],["Пример",card.prompt],
+   ["Как решить",card.solution],["Ответ",card.answer],["Частая ошибка",card.mistake]];
+  return blocks.map(([title,body])=>`<b>${title}</b><br>${esc(body)}`).join("<br><br>");
  }
  function showTopic(id){
   if(!topic(id))return;
   openStagePicker(id,topic(id)[0],"",index=>start(id,index),{
    theoryOverride:theory(id),
-   ...(topic(id)[1][1][0][0][4]!==null?{descriptions:["Базовые задания.","Разные постановки задачи.","Обратные и многошаговые задачи."]}:{})
+   descriptions:["Простые примеры по правилу.","Разные условия: найди неизвестное или выбери способ.","Обратные задачи и решения в несколько шагов."]
   });
  }
  function start(id,index){
   if(!topic(id)||!stageUnlocked(id,index))return;
   beginBlock(id,index,"g9quiz");
+  blockSession.mk9PracticeVersion=1;
   quiz(id);
  }
  function quiz(id,render=nextQ){
