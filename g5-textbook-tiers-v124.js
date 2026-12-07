@@ -41,15 +41,17 @@ function showPoly(coef){
 }
 
 // §15: show the actual coefficients and intermediate distributions, not only a generic rule.
-function symbolProof(plan,computed){
+function symbolProof(plan,computed,readable=false){
  const terms=plan[0]==='psum'?plan.slice(1):[plan];
  const expanded=terms.map(x=>polynomial(x));
  const written=expanded.map(showPoly).map(x=>'('+x+')').join(' + ');
- const a=expanded.map(x=>x[0]).join(' + '),b=expanded.map(x=>x[1]).join(' + '),c=expanded.map(x=>x[2]).join(' + ');
+ const pretty=xs=>xs.filter(n=>n!==0).reduce((s,n)=>s?s+(n<0?' − ':' + ')+Math.abs(n):(n<0?'−':'')+Math.abs(n),'')||'0';
+ const coeff=i=>readable?pretty(expanded.map(x=>x[i])):expanded.map(x=>x[i]).join(' + ');
+ const a=coeff(0),b=coeff(1),c=coeff(2);
  return 'Раскрываем скобки и записываем полученные слагаемые: '+written+'. '
-   +'Складываем коэффициенты отдельно: при a — '+a+' = '+computed[0]
-   +'; при b — '+b+' = '+computed[1]
-   +'; свободные числа — '+c+' = '+computed[2]+'.';
+   +'Складываем коэффициенты отдельно: при a — '+a+' = '+(readable?pretty([computed[0]]):computed[0])
+   +'; при b — '+b+' = '+(readable?pretty([computed[1]]):computed[1])
+   +'; свободные числа — '+c+' = '+(readable?pretty([computed[2]]):computed[2])+'.';
 }
 function g4Figure(art,alt,height=170){
  return '<div class="mk-g4-figure" style="width:100%;max-width:560px;overflow:hidden;margin:8px auto"><svg role="img" aria-label="'+alt+'" viewBox="0 0 520 '+height+'" width="100%" style="height:auto;display:block">'+art+'</svg></div>';
@@ -229,7 +231,7 @@ function spec(id,t,p){
    ['Раскрой скобки: '+k+'(a + '+c+') + '+m+'(a + b).',PA(PM(k,P(1,0,c)),PM(m,P(1,1))),'Раскроем обе скобки и приведём слагаемые с a.',4]
   ];
   else cases=[
-   ['Раскрой все скобки: '+(k+m)+'(2a + b) − '+m+'(a − b) + '+e+'.',PA(PM(k+m,P(2,1)),PN(PM(m,P(1,-1))),P(0,0,e)),'Раскрываем, вычитаем второй многочлен и группируем подобные.',5],
+   ['Раскрой все скобки: '+(k+m)+'(2a + b) − '+m+'(a − b) + '+e+'.',PA(PM(k+m,P(2,1)),PN(PM(m,P(1,-1))),P(0,0,e)),'Раскрываем обе скобки. Минус перед второй скобкой меняет знак каждого слагаемого в ней.',5],
    ['Раскрой скобки: '+k+'(a + b) + '+m+'(2a − b).',PA(PM(k,P(1,1)),PM(m,P(2,-1))),'Раскрываем обе скобки и суммируем коэффициенты.',4],
    ['Раскрой скобки: '+(k+m)+'(3a + 2b) − '+m+'(a + 2b).',PA(PM(k+m,P(3,2)),PN(PM(m,P(1,2)))),'Четыре произведения затем два объединения подобных слагаемых.',5],
    ['Раскрой скобки: '+(k+m)+'(2a + '+c+') − '+m+'(a − '+e+').',PA(PM(k+m,P(2,0,c)),PN(PM(m,P(1,0,-e)))),'Раскроем обе скобки со свободными членами, учтём знак вычитания.',5],
@@ -351,7 +353,7 @@ function make(id){
  ?[{label:answer,key:'ok'},...[[1,0,0],[0,1,0],[0,0,1]].map((d,i)=>({label:showPoly(computed.map((v,j)=>v+d[j])),key:'bad'+i}))]
  :g5nums(computed,[computed+1,computed+2,Math.max(0,computed-1)]);
  const key='v124_'+id+'_L'+t+'_F'+p;
- const explanation=kind==='symbol'?data.explain+' '+symbolProof(data.plan,computed):data.explain;
+ const explanation=kind==='symbol'?data.explain+' '+symbolProof(data.plan,computed,id==='expand_brackets'):data.explain;
  const q=g5q(data.text,options,kind==='symbol'?'ok':String(computed),explanation+' Ответ: '+answer+'.',key);
  const matching=q.choices.filter(c=>String(c.key)===String(q.correct));
  if(matching.length!==1||new Set(q.choices.map(c=>String(c.label))).size!==q.choices.length)throw Error('v124 answer options are not unique '+key);

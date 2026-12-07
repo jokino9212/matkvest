@@ -63,8 +63,9 @@ function workedLCM(denoms){
  const additional=xs.map(d=>common+' : '+d+' = '+common/d).join('; ');
  return {common,steps:'Разложим знаменатели на простые множители: '+xs.map(showFactors).join('; ')+'. Берём простые множители в наибольших количествах: '+factors+' = '+common+'. Дополнительные множители: '+additional+'.'};
 }
-function displayedArithmeticSteps(plan){
+function displayedArithmeticSteps(plan,short=false){
  const sequence=[];
+ const lcmText=(worked,ds)=>short?(new Set(ds).size===1?'Знаменатели уже одинаковы.':'Наименьший общий знаменатель — '+worked.common+'.'):worked.steps;
  const value=x=>x.d===1?String(x.n):format(x.n,x.d);
  function visit(node){
   const op=node[0],args=node.slice(1);
@@ -95,7 +96,7 @@ function displayedArithmeticSteps(plan){
    const conclusion=op==='cmp'
     ?nums[0]+' '+(comparisonSigns[answer.n]==='<'?'&lt;':comparisonSigns[answer.n])+' '+nums[1]
     :(op==='max'?'Наибольшее':'Наименьшее')+' значение '+value(answer);
-   sequence.push(common.steps+' При одном знаменателе сравниваем числители: '+nums.join(', ')+'. '+conclusion+'.');
+   sequence.push(lcmText(common,values.map(v=>v.d))+' При одном знаменателе сравниваем числители: '+nums.join(', ')+'. '+conclusion+'.');
    return answer;
   }
   const values=args.map(visit);
@@ -106,7 +107,7 @@ function displayedArithmeticSteps(plan){
    const numerator=op==='add'?left+right:left-right;
    const res=reduce(numerator,common);
    const symbol=op==='add'?'+':'−';
-   sequence.push(worked.steps+' Приводим дроби: '+format(acc.n,acc.d)+' = '+format(left,common)+', '+format(next.n,next.d)+' = '+format(right,common)+'. '+format('('+left+' '+symbol+' '+right+')',common)+' = '+format(numerator,common)+'.'+(res.d!==common?' Сокращаем до '+(res.d===1?res.n:format(res.n,res.d))+'.':''));
+   sequence.push(lcmText(worked,[acc.d,next.d])+' Приводим дроби: '+format(acc.n,acc.d)+' = '+format(left,common)+', '+format(next.n,next.d)+' = '+format(right,common)+'. '+format('('+left+' '+symbol+' '+right+')',common)+' = '+format(numerator,common)+'.'+(res.d!==common?' Сокращаем до '+(res.d===1?res.n:format(res.n,res.d))+'.':''));
    acc=res;
   }
   return acc;
@@ -240,22 +241,34 @@ function section36Spec(id,t,p){
  const partA=Q(partLeft,d),partB=Q(partRight,scaledDen);
  const lesson=(text,plan,steps,diagram='')=>({id,t,p,text:text+diagram,plan,
   steps,mode:plan[0]==='cmp'?'sign':solve(plan).d===1?'int':'frac',
-  why:displayedArithmeticSteps(plan),factorAudit:null});
+  why:displayedArithmeticSteps(plan,id==='frac_compare_diff'||id==='frac_add_diff'),factorAudit:null});
  const sign=(left,right,plan,steps,diagram='')=>lesson('Поставь знак: '+left+' □ '+right+'.',plan,steps,diagram);
  const calc=(text,plan,steps,diagram='')=>lesson('Вычисли '+text+'.',plan,steps,diagram);
  if(id==='frac_compare_diff'){
   if(t===0){
-   if(p===0)return sign(S(partA),S(partB),compare(partA,partB),2,section36Model([partLeft*2,partRight],scaledDen));
-   if(p===1)return sign(S(A),S(B),compare(A,B),2);
+   if(p===0){
+    const model=lesson('Сравни закрашенные части равных полос: верхняя □ нижняя.',
+     compare(partA,partB),1,section36Model([partLeft*2,partRight],scaledDen));
+    const a=partLeft*2,b=partRight,sign=comparisonSigns[Math.sign(a-b)+1];
+    return {...model,why:'Обе полосы поделены на '+scaledDen+' одинаковых клеток. Вверху закрашено '+a+', внизу — '+b+'. Сравниваем '+a+' '+(sign==='<'?'&lt;':sign)+' '+b+'.'};
+   }
+   if(p===1){
+    const den=[3,4,5,6,8][r(0,4)],left=Q(r(1,den-1),den),right=Q(r(1,2*den-1),2*den);
+    return sign(S(left),S(right),compare(left,right),2);
+   }
    if(p===2){
-    const scaled=Q(a*h+r(-1,1),d*h);
-    return sign(S(A),S(scaled),compare(A,scaled),3);
+    const den=r(3,8),n=r(1,den-1),k=r(2,3);
+    return {id,t,p,text:'Найди пропущенный числитель: '+format(n,den)+' = '+format('□',den*k)+'.',
+     plan:Q(n*k,1),steps:2,mode:'int',factorAudit:null,
+     why:'Знаменатель '+den+' умножили на '+k+'. Чтобы значение дроби не изменилось, умножаем числитель на то же число: '+n+' · '+k+' = '+(n*k)+'.'};
    }
    if(p===3){
-    const l=Q(r(1,4),5),rr=Q(r(1,6),7);
-    return sign(S(l),S(rr),compare(l,rr),2);
+    const den=r(4,10),left=Q(r(1,den-1),den);
+    return lesson('Какая дробь больше: '+S(left)+' или '+S(HALF)+'? Если дроби равны, выбери их общее значение.',
+     MAX(left,HALF),2);
    }
-   return sign(S(A),S(HALF),compare(A,HALF),2);
+   const first=Q(r(1,4),5),second=Q(r(1,3),4),third=Q(r(1,2),3);
+   return lesson('Найди наименьшую из трёх дробей: '+[first,second,third].map(S).join(', ')+'.',MIN(first,second,third),2);
   }
   if(t===1){
    if(p===0)return lesson('Найди наибольшую из дробей '+[A,B,C].map(S).join(', ')+'.',MAX(A,B,C),3);
@@ -266,7 +279,10 @@ function section36Spec(id,t,p){
   }
   if(p===0)return sign('('+sum(A,C)+')','('+sum(B,Q(1,d))+')',compare(ADD(A,C),ADD(B,Q(1,d))),5);
   if(p===1)return sign('('+diff(big,small)+')','('+diff(ONE,C)+')',compare(SUB(big,small),SUB(ONE,C)),5);
-  if(p===2)return sign('('+sum(A,B)+' − '+S(C)+')',S(HALF),compare(SUB(ADD(A,B),C),HALF),5);
+  if(p===2){
+   const given=ADD(A,B),exact=relation(solve(given),solve(C))<0?A:C;
+   return sign('('+sum(A,B)+' − '+S(exact)+')',S(HALF),compare(SUB(given,exact),HALF),5);
+  }
   if(p===3)return sign('(2 − ('+sum(A,B)+'))','('+diff(Q(2,1),C)+')',compare(SUB(Q(2,1),ADD(A,B)),SUB(Q(2,1),C)),6);
   return sign('('+sum(A,B)+')','('+S(ONE)+' − ('+diff(ONE,C)+'))',compare(ADD(A,B),SUB(ONE,SUB(ONE,C))),6);
  }
@@ -293,11 +309,32 @@ function section36Spec(id,t,p){
    if(p===3)return calc(sum(A,Q(d-a,d))+' + '+S(C),ADD(A,Q(d-a,d),C),4);
    return calc('('+sum(A,B)+') + ('+sum(C,Q(1,e))+')',ADD(ADD(A,B),ADD(C,Q(1,e))),5);
   }
-  if(p===0)return calc(sum(A,B)+' + '+S(C)+' + '+S(Q(1,e))+' + '+S(Q(1,d)),ADD(A,B,C,Q(1,e),Q(1,d)),6);
-  if(p===1)return calc('('+sum(A,B)+') + ('+S(C)+' + ('+sum(Q(1,d),Q(1,e))+'))',ADD(ADD(A,B),ADD(C,ADD(Q(1,d),Q(1,e)))),6);
-  if(p===2)return calc(S(A)+' + ('+sum(B,C)+') + ('+sum(Q(d-a,d),Q(e-b,e))+')',ADD(A,ADD(B,C),ADD(Q(d-a,d),Q(e-b,e))),6);
-  if(p===3)return lesson('Кабель составили из пяти отрезков длиной '+[A,B,C,Q(1,d),Q(1,e)].map(S).join(', ')+' м. Какова общая длина в метрах?',ADD(A,B,C,Q(1,d),Q(1,e)),6);
-  return calc('('+sum(A,B)+') − ('+diff(Q(1,d*e),Q(1,d*e*2))+') + '+S(C),ADD(SUB(ADD(A,B),SUB(Q(1,d*e),Q(1,d*e*2))),C),6);
+  // Comparable denominators keep the arithmetic short. The new challenge is the method.
+  const [u,v,w]=[[4,6,12],[6,9,18],[8,12,24],[5,10,20],[6,8,24]][r(0,4)];
+  const n=r(1,u-1),m=r(1,v-1),q=r(1,w-1);
+  const x=Q(n,u),y=Q(m,v),z=Q(q,w),complement=Q(u-n,u);
+  if(p===0){
+   const grouped=lesson('Сгруппируй дроби так, чтобы сначала получить единицу. Вычисли '+S(x)+' + '+S(y)+' + '+S(complement)+' + '+S(z)+'.',
+    ADD(ADD(x,complement),ADD(y,z)),4);
+   return {...grouped,why:'У первой и третьей дробей общий знаменатель, а числители в сумме дают '+u+'. Сложим их первыми, чтобы получить 1. '+grouped.why};
+  }
+  if(p===1){
+   const target=Q(r(w*2,w*3-1),w);
+   return lesson('Три отрезка вместе составляют '+S(target)+' м. Длина первых двух — '+S(x)+' м и '+S(y)+' м. Найди длину третьего отрезка.',
+    SUB(target,ADD(x,y)),4);
+  }
+  if(p===2){
+   const first=ADD(x,y),second=ADD(z,complement);
+   return lesson('Сравни пары. Поставь знак: ('+sum(x,y)+') □ ('+sum(z,complement)+').',compare(first,second),4);
+  }
+  if(p===3){
+   const difference=Q(r(1,w-1),w);
+   return lesson('Первый кусок ленты длиной '+S(x)+' м, второй — '+S(y)+' м. Третий на '+S(difference)+' м длиннее второго. Найди общую длину ленты.',
+    ADD(x,y,ADD(y,difference)),4);
+  }
+  const whole=Q(3,1);
+  return lesson('На работу было отведено 3 ч. На первую часть ушло '+S(x)+' ч, на вторую — '+S(y)+' ч, на третью — '+S(z)+' ч. Сколько времени осталось?',
+   SUB(whole,ADD(x,y,z)),4);
  }
  if(t===0){
   if(p===0){
@@ -524,5 +561,12 @@ function question(id){
   mk129:{id,t,p,steps:data.steps,mode,plan:data.plan,expected:v,factorAudit:data.factorAudit}};
 }
 makeG5Question=function(id){return covered.has(id)?question(id):previous.apply(this,arguments)};
+const originalLesson=g5Lesson;
+g5Lesson=function(id){
+ const html=originalLesson.apply(this,arguments),f=format;
+ if(id==='frac_compare_diff')return html+'<div class="g5-theory"><p><b>Как увидеть сравнение.</b> Возьми две полосы одинаковой длины и раздели обе на 6 равных клеток. Доля '+f(1,2)+' занимает 3 клетки, а '+f(2,3)+' — 4. Значит, '+f(1,2)+' &lt; '+f(2,3)+'.</p><p><b>Если две дроби равны.</b> Чтобы получить знаменатель 6 из 3, умножаем на 2. С числителем поступаем так же: '+f(2,3)+' = '+f(4,6)+'.</p></div>';
+ if(id==='frac_add_diff')return html+'<div class="g5-theory"><p><b>Как посчитать проще.</b> В сумме '+f(3,4)+' + '+f(1,6)+' + '+f(1,4)+' сначала сложи четверти: '+f(3,4)+' + '+f(1,4)+' = 1. Получается '+f(7,6)+'. Не нужно приводить все три дроби к общему знаменателю.</p><p><b>Как найти недостающую часть.</b> Из общей длины вычти сумму известных длин. Если всего 2 м, а известные куски — '+f(1,2)+' и '+f(1,4)+' м, их сумма '+f(3,4)+' м. Осталось 2 − '+f(3,4)+' = '+f(5,4)+' м.</p></div>';
+ return html;
+};
 window.mkG5V129Tiered=IDS.slice();
 })();
