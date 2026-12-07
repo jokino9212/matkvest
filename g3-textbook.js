@@ -71,7 +71,7 @@ function unitSquares(d) {
   'В '+b+' рядах по '+a+' клеток. '+a+' × '+b+' = '+square+' (см²).',visual);
  if(d===1) return numeric('По рисунку найди площадь, если мысленно убрать один полный горизонтальный ряд.',square-a,
   'Убираем '+a+' клеток. Остаётся '+square+' − '+a+' = '+(square-a)+' (см²).',visual);
- return numeric('Площадь рисунка '+square+' см². Известно, что в каждом ряду '+a+' клеток по 1 см². Сколько рядов?',b,square+' : '+a+' = '+b+'.');
+ return numeric('Площадь рисунка '+square+' см². Известно, что в каждом ряду '+a+' кл. по 1 см². Сколько рядов?',b,square+' : '+a+' = '+b+'.');
 }
 
 function circle(d) {
@@ -112,7 +112,17 @@ function days(d) {
 }
 
 function tensArithmetic(d,divide) {
+ // Stay within 100 but reuse the same quantities in two related forms of division.
  const b=ri(2,5), c=ri(2,Math.floor(10/b)), value=10*b*c;
+ if(divide&&d===1&&ri(0,1)===0)return numeric('Восстанови делимое: □ : '+(10*b)+' = '+c+'.',value,
+  'Умножаем делитель на частное: '+(10*b)+' × '+c+' = '+value+'.');
+ if(divide&&d===2&&ri(0,1)===0){
+  const extra=ri(1,9);
+  return numeric('В пачке '+(10*b)+' листов. Для занятия нужно '+value+' листов, но '+extra+' листов уже есть. Сколько целых пачек нужно взять, чтобы листов хватило?',c,
+   'Не хватает '+(value-extra)+' листов. '+(c-1)+' пач. дадут '+((c-1)*10*b)+' листов: этого мало. '+c+' пач. дадут '+value+' листов.');
+ }
+ if(!divide&&d===1&&ri(0,1)===0)return numeric('Восстанови число: '+(10*b)+' × □ = '+value+'.',c,
+   'В '+value+' помещается '+c+' групп по '+(10*b)+'. '+value+' : '+(10*b)+' = '+c+'.');
  if(d===0) return divide?numeric('Вычисли '+value+' : '+(10*b)+'.',c,b*c+' дес. : '+b+' дес. = '+c+'.'):
   numeric('Вычисли '+(10*b)+' × '+c+'.',value,b+' дес. × '+c+' = '+(b*c)+' дес.');
  if(d===1) return divide?numeric('Восстанови делитель: '+value+' : □ = '+c+'.',10*b,value+' : '+c+' = '+(10*b)+'.'):
@@ -236,7 +246,7 @@ function triangleAngles(d) {
 }
 
 function oralMultiply(d) {
- const a=ri(21,123), b=ri(2,7), prod=a*b;
+ const a=ri(d===0?12:21,d===0?45:d===1?99:123), b=ri(2,d===0?5:7), prod=a*b;
  if(d===0) {
   const multiplier=ri(0,1)===0;
   return multiplier?numeric('Вычисли устно '+a+' × '+b+'.',prod,a+' × '+b+' = '+prod+'.'):
@@ -248,6 +258,8 @@ function oralMultiply(d) {
    'Первая часть делимого '+(head*b)+'. Осталось '+(tail*b)+', а '+(tail*b)+' : '+b+' = '+tail+'.');
  }
  const other=ri(1,12);
+ if(ri(0,1)===0)return numeric('Было '+(prod+other)+' листов. '+other+' отложили, а остальные поделили поровну между '+b+' классами. Сколько листов получил каждый класс?',a,
+  'После вычитания остаётся '+prod+' листов. Делим '+prod+' на '+b+' и получаем '+a+'.');
  return numeric('В '+b+' коробках по '+a+' листов. Добавили '+other+' листов в общий запас. Сколько листов теперь?',prod+other,
   'В коробках '+prod+' листов. После добавления '+(prod+other)+'.');
 }
@@ -262,7 +274,9 @@ function calculator(d) {
 }
 
 function review(d) {
- return pick([addSub,distribute,oralMultiply,diameter,verifyRemainder,calendar])(d,true);
+ return pick([()=>addSub(d,false),()=>addSub(d,true),()=>table(d,[2,3,4,5,6,7,8,9]),
+  ()=>distribute(d,ri(0,1)===1),()=>oralMultiply(d),()=>diameter(d),()=>verifyRemainder(d),
+  ()=>calendar(d),()=>unitSquares(d),()=>circle(d),()=>days(d),()=>additiveEquation(d)])();
 }
 
 function visualHtml(visual) {
@@ -411,6 +425,18 @@ const groups=chapters.map(chapter=>({
 }));
 G3_GROUPS.splice(0,G3_GROUPS.length,...groups);
 
+// Keep the square-unit relationship, but use small quantities for the largest conversion.
+const priorAreaUnit=g3AreaUnitQuestion;
+g3AreaUnitQuestion=function(d,slot=null){
+ const item=priorAreaUnit(d,slot);
+ if(d!==0||item.audit?.variant!=='m2_cm2')return item;
+ const whole=ri(1,4),small=whole*10000,reverse=item.audit.from==='см²';
+ const [value,from,to,answer,oper]=reverse?[small,'см²','м²',whole,':']:[whole,'м²','см²',small,'×'];
+ return g3UnitNumberQuestion('area',`<b>${value} ${from}</b> = ? ${to}`,value,from,to,
+  `1 м² = 100 дм², а 1 дм² = 100 см². Значит, 1 м² = 10 000 см².<br>${value} ${oper} 10 000 = <b>${answer}</b> (${to}).`,
+  `g3:area_units:0:m2_cm2:${from}:${value}`,{variant:'m2_cm2'});
+};
+
 const previousMake=makeG3Question;
 makeG3Question=function(id,stage=null) {
  const item=extra.get(rawCourseId(id));
@@ -424,11 +450,46 @@ makeG3Question=function(id,stage=null) {
  return q;
 };
 
+const studySteps={
+ add_sub_100:'Чтобы прибавить 7 к 58, сначала прибавь 2 и дойди до 60. Из семи осталось 5: прибавь их к 60.',
+ equations_add_sub:'Если неизвестно слагаемое, вычти известное из суммы. Если неизвестно уменьшаемое, сложи разность и вычитаемое. Если неизвестно вычитаемое, вычти разность из уменьшаемого.',
+ figure_letters:'Ищи буквы у концов выделенного отрезка, а не около середины. У точки одна буква, у отрезка две.',
+ table_5_7:'7 × 6 = 42. Из этого следуют сразу два частных: 42 : 7 = 6 и 42 : 6 = 7. В задаче сначала выясни, известно ли число групп или число предметов в группе.',
+ square_cm:'Если квадратами заполнен прямоугольник, умножь число клеток в одном ряду на число рядов. Чтобы найти число рядов, раздели общее число клеток на число клеток в ряду.',
+ table_8_9:'Для пропуска в 8 × □ = 72 раздели 72 на 8. Если сначала добавили или убрали предметы, измени их общее число и только потом дели.',
+ square_dm:'Сначала переведи целые дм² в см²: 3 × 100 = 300. Затем прибавь ещё 5 см². Сравнивать площади удобно после перевода в одинаковые единицы.',
+ square_m:'Сначала переведи целые м² в дм²: 2 × 100 = 200. Затем прибавь 14 дм². Не путай 100 квадратных дециметров с 10 обычными дециметрами в метре.',
+ circle:'Центр лежит внутри круга. Точка на окружности находится ровно на линии границы. Чтобы узнать радиус, проверь оба конца отрезка: один в центре, другой на границе.',
+ diameter:'Два радиуса вместе дают один диаметр. Чтобы найти радиус по диаметру, раздели на 2. Если радиус увеличился на 3 см, диаметр вырос на 6 см.',
+ calendar:'Начальный месяц не считай. Первый шаг после ноября — декабрь, второй — январь. Число шагов и показывает, сколько месяцев прошло.',
+ days:'Умножь число суток на 24. Если указаны ещё часы, прибавь их. Чтобы узнать, сколько часов осталось, вычти уже прошедшие часы из общего числа.',
+ tens_multiply:'20 — это 2 десятка. Умножаем 2 десятка на 4: получаем 8 десятков и записываем 80. Для пропуска используй обратное действие — деление.',
+ tens_divide:'В 80 — восемь десятков, в 20 — два. Делим 8 на 2. В задаче про пачки проверь, хватит ли того количества, которое получилось: если часть листов не помещается или их не хватает, нужна ещё одна пачка.',
+ sum_multiply:'Сначала 10 × 4 = 40. Затем 6 × 4 = 24. Складываем 40 и 24. Не оставляй второе слагаемое без умножения.',
+ sum_divide:'30 : 6 = 5, затем 18 : 6 = 3. Складываем 5 и 3. Выбирай части, каждая из которых делится без остатка.',
+ check_division:'Если частное вызывает сомнение, умножь его на делитель. Другой результат означает, что частное надо пересчитать.',
+ two_digit_divisor:'Перебирай небольшие множители. Для 84 : 28 число 2 даёт только 56, а 3 даёт ровно 84.',
+ check_multiply:'Если произведение при проверке делится на второй множитель и даёт первый, пример решён верно.',
+ check_remainder:'Сначала проверь, что остаток меньше делителя. Затем восстанови делимое: 8 × 4 = 32, прибавь 7 и получи 39.',
+ hundreds:'Чтобы найти, сколько в 700 сотен, раздели 700 на 100. Чтобы узнать, сколько раз прибавляли по 100, сначала найди разницу двух чисел.',
+ scale:'Для целого числа при умножении на 10 добавь один ноль, при умножении на 100 — два. При точном делении круглого числа на 10 или 100 убери столько же нулей.',
+ digit_totals:'В 426 — 4 сотни и 2 десятка. Каждая сотня содержит 10 десятков: 40 + 2 = 42 полных десятка. Цифра десятков показывает только 2.',
+ mental_add_sub:'В числе 170 — 100 и 70. Вычти сначала 100, затем 70. При сложении можно так же прибавить сотни, десятки и единицы по очереди.',
+ triangle_sides:'При классификации сначала проверь, равны ли все три стороны. Если известны периметр и основание, из периметра вычти основание и раздели остаток пополам.',
+ oral_multiply_divide:'Выбери удобные части, которые делятся без остатка. В 96 это 90 и 6. Раздели обе части на 3, затем сложи 30 и 2.',
+ triangle_angles:'Сравни углы с уголком листа. Ровно такой угол — прямой, шире — тупой. Если все три уже уголка листа, треугольник остроугольный.',
+ check_written_division:'Умножь 141 на 6: 100 × 6 + 40 × 6 + 1 × 6 = 600 + 240 + 6 = 846. Получилось исходное делимое.',
+ calculator:'Если нужно восстановить первое число, рассчитай его обратным действием: если из него вычли 16 и получили 32, сложи 32 и 16.',
+ review:'Ищи, что нужно найти: число предметов, длительность, площадь или длину. Выбери правило под вопрос. Проверь вычисление обратным действием, где это возможно.'
+};
+
 const previousLesson=g3Lesson;
 g3Lesson=function(id) {
- const item=extra.get(rawCourseId(id));
+ const raw=rawCourseId(id);
+ const item=extra.get(raw);
+ if(raw==='time_tasks')return '<div class="g3-theory"><p class="g3-theory-intro"><b>Начало — когда событие началось. Окончание — когда закончилось. Продолжительность — сколько времени длилось.</b></p><div class="g3-theory-rule"><b>Правило:</b> в часе 60 минут. К началу прибавь продолжительность, чтобы найти конец. Из конца вычти продолжительность, чтобы найти начало. Чтобы найти продолжительность, посчитай, сколько минут прошло от начала до конца.</div><div class="g3-theory-example"><b>Через полный час:</b> урок начался в 9:50 и длился 20 мин. 10 мин до 10:00 и ещё 10 мин после. Урок закончился в 10:10. В поля введи 10 и 10.</div><p><b>Обратная задача:</b> урок закончился в 10:10 и длился 20 мин. Отступи 10 мин до 10:00, затем ещё 10 мин: начало в 9:50.</p><p><b>Продолжительность:</b> с 9:50 до 10:15 прошло 10 + 15 = 25 мин. Введи одно число: 25.</p><p><b>Если был перерыв:</b> с 9:50 до 10:15 прошло 25 мин. Если отдыхали 5 мин, само занятие длилось 25 − 5 = 20 мин.</p></div>';
  if(!item)return previousLesson(id);
- return '<div class="elementary-theory"><p><b>'+esc(item.rule)+'</b></p><div class="elementary-example">'+esc(item.example)+'</div></div>';
+ return '<div class="elementary-theory"><p><b>'+esc(item.rule)+'</b></p><div class="elementary-example">'+esc(item.example)+'</div><p><b>Как рассуждать:</b> '+esc(studySteps[raw.replace(/^moro_/,'')])+'</p></div>';
 };
 
 const previousVisual=quizVisualHtml;
@@ -439,5 +500,50 @@ quizVisualHtml=function(question) {
 window.grade3Textbook={
  chapters:chapters.map(chapter=>({part:chapter.part,title:chapter.title,items:chapter.topics.map(item=>[null,item.title,[item.id]])})),
  catalog:g3AllTopics
+};
+
+// Retain the canonical time value and old draft field key so existing attempts still work.
+const grade3Clock=q=>q?.answerMode==='time'&&q.audit?.type==='g3TimeStory';
+const priorMarkup=quizAnswerMarkup;
+quizAnswerMarkup=function(next,skip){
+ const markup=priorMarkup(next,skip);
+ if(!grade3Clock(q))return markup;
+ return markup.replace(/<label class="quiz-input-label" for="quizInput">.*?<\/small>/s,
+  '<div class="quiz-input-label">Введи время</div><div class="coordinate-input-grid"><label class="coordinate-input-field"><span>Часы</span><input id="quizInput" class="coordinate-input" inputmode="numeric" autocomplete="off" aria-label="Часы"></label><label class="coordinate-input-field"><span>Минуты</span><input id="quizInputMinute" class="coordinate-input" inputmode="numeric" autocomplete="off" aria-label="Минуты"></label></div><small class="quiz-input-hint">Введи только цифры. Например, 9 и 5 означают 09:05.</small>');
+};
+const priorFields=quizInputElements;
+quizInputElements=function(question=q){
+ if(!grade3Clock(question))return priorFields(question);
+ return ['quizInput','quizInputMinute'].map(id=>document.getElementById(id)).filter(Boolean);
+};
+const priorRestore=mk872RestoreExerciseFields;
+mk872RestoreExerciseFields=function(host,view){
+ priorRestore(host,view);
+ if(!grade3Clock(q))return;
+ const h=host.querySelector('#quizInput'),m=host.querySelector('#quizInputMinute');
+ const old=h?.value.trim().match(/^(\d{1,2}):([0-5]\d)$/);
+ if(old&&m&&!m.value){h.value=old[1];m.value=old[2];}
+};
+const priorRaw=quizInputRaw;
+quizInputRaw=function(question=q){
+ if(!grade3Clock(question))return priorRaw(question);
+ const [h,m]=quizInputElements(question).map(input=>input.value.trim());
+ if(!h||!m||!/^\d{1,2}$/.test(h)||!/^\d{1,2}$/.test(m)||Number(h)>23||Number(m)>59)return 'invalid';
+ return h+':'+m.padStart(2,'0');
+};
+const priorEval=quizInputEvaluation;
+quizInputEvaluation=function(question,raw){
+ if(grade3Clock(question)&&raw==='invalid')return {valid:false,message:'Введи часы от 0 до 23 и минуты от 0 до 59.'};
+ return priorEval(question,raw);
+};
+const priorKeyboard=quizKeyboard;
+quizKeyboard=function(e){
+ if(!answered&&grade3Clock(q)&&e?.key==='Enter'&&!e.repeat&&e.target?.id==='quizInput'){
+  const fields=quizInputElements(q),h=fields[0],m=fields[1];
+  if(h===e.target&&/^\d{1,2}$/.test(h.value.trim())&&Number(h.value)<=23&&m&&!m.value){
+   e.preventDefault();e.stopPropagation();m.focus();return;
+  }
+ }
+ return priorKeyboard(e);
 };
 })();
