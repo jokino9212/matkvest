@@ -330,9 +330,11 @@ const reviewed = {
   },
   {
    different_denominators: ({a,b,c})=>{
-    const left=rational(a,b),right=rational(c,b+1),answer=rationalSub(left,right);
-    return readResult(frac(a,b)+' − '+frac(c,b+1),answer,
-     frac(a,b)+' − '+frac(c,b+1)+' = '+frac(a*(b+1),b*(b+1))+' − '+frac(c*b,b*(b+1))+' = '+g7FracHtml(answer)+'.');
+    const d=2+b%4;
+    const left=rational(a,d),right=rational(c,2*d),answer=rationalSub(left,right);
+    return readResult(frac(a,d)+' − '+frac(c,2*d),answer,
+     'Общий знаменатель '+(2*d)+'. Домножаем числитель и знаменатель первой дроби на 2.',
+     frac(2*a,2*d)+' − '+frac(c,2*d)+' = '+g7FracHtml(answer)+'.');
    },
    signed_decimal: ({a,b,c})=>readResult(math('(−'+fmt(a/10)+') − (−'+fmt(b/10)+') + '+fmt(c/10)),rational(-a+b+c,10),
     'Вычитание отрицательного числа заменяем сложением: −'+fmt(a/10)+' + '+fmt(b/10)+' = '+fmt((b-a)/10)+'.',
@@ -609,8 +611,10 @@ const reviewed = {
     'Переставляем слагаемые и складываем '+(30+a)+' + '+(70-a)+' = 100.','100 + '+(b+c)+' = '+(100+b+c)+'.')
   },
   {
-   convenient_product: ({a,b})=>readResult(math('25 · '+(a*b)+' · 4'),100*a*b,
-    'По переместительному и сочетательному свойствам группируем 25 и 4.','25 · 4 = 100. Значит, результат '+100*a*b+'.'),
+   convenient_product: ({a,b})=>{
+    const mid=a+b,n=25*mid;
+    return readResult(math('5 · '+mid+' · 5'),n,'Переставляем множители: (5 · 5) · '+mid+' = 25 · '+mid+'.', 'Результат '+n+'.');
+   },
    common_multiplier: ({a,b,c})=>readResult(math(a+' · '+b+' + '+a+' · '+c),a*(b+c),
     'Выносим общий множитель '+a+': '+a+' · ('+b+' + '+c+').',a+' · '+(b+c)+' = '+a*(b+c)+'.'),
    group_signed_decimals: ({a,b,c})=>readResult(math(fmt(a/10)+' − '+fmt((b+c)/10)+' + '+fmt((20-a)/10)),rational(20-b-c,10),
@@ -739,7 +743,7 @@ const reviewed = {
      'Подставляем x = '+a+': слева '+value+', справа '+right+'.');
    },
    choose_root: ({a,b})=>choice('Какое число является корнем '+math(b+'x = '+b*a)+'?',
-    String(a),[fmt(-a),String(a+1),String(b*a)],b+' · '+a+' = '+b*a+'.'),
+    String(a),[fmt(-a),String(a+1),String(b*a)],'Раздели обе части на '+b+': x = '+b*a+' : '+b+' = '+a+'. Проверка: '+b+' · '+a+' = '+b*a+'.'),
    definition: ({a,b})=>choice('Что нужно проверить, чтобы признать '+a+' корнем уравнения '+math('x + '+b+' = '+(a+b))+'?',
     'Равенство обеих частей при подстановке '+a,['Равенство обеих частей при x = 0','Наличие x в обеих частях','Равенство коэффициентов при x'],
     'Вместо x подставляем '+a+'. Обе части принимают значение '+(a+b)+'.'),
@@ -919,8 +923,11 @@ const reviewed = {
    express_height: ({a})=>choice('В формуле объёма '+math('V = '+a+'Sh')+', где S &gt; 0, вырази h.',
     'h = '+frac('V',a+'S'),['h = '+frac(a+'V','S'),'h = '+frac('S',a+'V'),math('h = '+a+'SV')],
     'Делим обе части равенства на '+a+'S.'),
-   formula_with_units: ({a,b})=>['Объём прямоугольного ящика равен '+math('V = abc')+'. Длины сторон '+a+' дм, '+b+' см и 10 см. Вычисли объём в см³.',
-    100*a*b,'Переводим '+a+' дм в '+10*a+' см. Умножаем: '+10*a+' · '+b+' · 10 = '+100*a*b+' см³.'],
+   formula_with_units: ({a,b})=>{
+    const l=a%3+1,w=b%5+2,h=2;
+    return ['Объём прямоугольной коробки равен '+math('V = abc')+'. Её размеры: '+l+' дм, '+w+' см и '+h+' см. Найди объём в см³.',10*l*w*h,
+     'Все три размера нужны в сантиметрах. '+l+' дм = '+10*l+' см. Подставляем: '+10*l+' · '+w+' · '+h+' = '+10*l*w*h+' см³.'];
+   },
    reverse_temperature: ({a})=>['Температура '+(32+9*a)+' °F. Сколько это градусов Цельсия, если '+math('F = 1,8C + 32')+'?',5*a,
     'Вычитаем 32: 1,8C = '+9*a+'. Делим на 1,8 и получаем '+5*a+' °C.']
   },
@@ -1408,7 +1415,7 @@ const reviewed = {
   {
    two_shifted_solutions: ({a,b})=>choice('Какие x удовлетворяют '+math('|x − '+a+'| = '+b)+'?',fmt(a-b)+' и '+(a+b),
     [fmt(a-b),String(a+b),fmt(-a-b)+' и '+(a+b)],'Число x находится на расстоянии '+b+' от '+a+', поэтому x = '+a+' ± '+b+'.'),
-   branch_difference: ({a,b,c})=>['Для f(x) = |x − '+a+'| найди f('+(a+b)+') − f('+(a-c)+').',b-c,
+   branch_difference: ({a,b,c})=>['Для f(x) = |x − '+a+'| найди f('+(a+b)+') − f('+fmt(a-c)+').',b-c,
     'Расстояния до '+a+' равны '+b+' и '+c+'. Их разность равна '+fmt(b-c)+'.'],
    graph_level_shifted: ({a,b})=>{
     const shift=a%3-1,level=b%3+1,left=shift-level,right=shift+level;
@@ -1436,11 +1443,11 @@ const reviewed = {
   },
   {
    even_negative_power: ({a,b})=>{
-    const n=2*(b%2+1),base=a%5+2;
+    const n=2*(b%2+1),base=a%3+2;
     return ['Вычисли '+g7PowHtml(-base,n)+'.',base**n,'Отрицательный множитель повторяется чётное число раз. Результат положительный: '+base**n+'.'];
    },
    odd_negative_power: ({a,b})=>{
-    const n=2*(b%2)+3,base=a%4+2;
+    const n=b%3===0?5:3,base=n===5?a%2+2:a%4+2;
     return ['Вычисли '+g7PowHtml(-base,n)+'.',-(base**n),'Отрицательный множитель повторяется нечётное число раз. Результат '+fmt(-(base**n))+'.'];
    },
    distinguish_minus: ({a})=>compare('Сравни '+g7PowHtml(-a,2)+' и '+math('−'+a+'²')+'.',
@@ -1455,14 +1462,15 @@ const reviewed = {
      'Первая степень равна '+x*x+', вторая равна '+fmt(-(y**3))+'. Складываем и получаем '+fmt(answer)+'.'];
    },
    find_exponent: ({a,b})=>{
-    const base=a%4+2,n=b%4+2;
+    const base=a%3+2,n=b%3+2;
     return ['Найди натуральное n, если '+math(base+'ⁿ = '+base**n)+'.',n,
      base**n+' получается при умножении '+n+' одинаковых множителей '+base+'.'];
    },
    power_of_product_literal: ({a,b})=>{
+    a=2+a%4; b=2+b%4;
     const product=a*b;
     return ['Найди разность '+g7PowHtml(-a,2)+' · '+g7PowHtml(-b,2)+' − '+g7PowHtml(product,2)+'.',0,
-     'Первое произведение равно '+a*a+' · '+b*b+' = '+product*product+'. Второй квадрат тоже равен '+product*product+'.'];
+     'Используем A² · B² = (A · B)². Первое произведение равно ('+a+' · '+b+')², то есть '+product+'². Второй член такой же. Разность равна 0.'];
    },
    compare_powers: ({a,b})=>{
     const x=a%6+2,y=b%4+2;
@@ -1713,7 +1721,7 @@ const reviewed = {
      'Последовательно делим на 2, пока результат остаётся целым. После '+n+' делений остаётся нечётное '+3**m+'.'];
    },
    factor_missing_prime: ({a,b,c})=>{
-    const prime=[5,7,11,13][c%4],n=a%3+1,m=b%3+1,known=2**n*3**m,value=known*prime;
+    const prime=[5,7,11,13][c%4],n=a%3+1,m=b%2+1,known=2**n*3**m,value=known*prime;
     return ['Какой простой множитель пропущен в '+math(value+' = '+pow(2,n)+' · '+pow(3,m)+' · □')+'?',prime,
      'Делим '+value+' на произведение известных множителей '+known+'. Получаем '+prime+'.'];
    }
@@ -1730,13 +1738,13 @@ const reviewed = {
      'В разложении '+math(pow(2,n)+' · '+pow(3,m))+'. Для делителя показатель двойки выбираем от 0 до '+n+', тройки — от 0 до '+m+'. Получаем '+(n+1)+' · '+(m+1)+' делителей.'];
    },
    smallest_prime_factor: ({a,b,c})=>{
-    const primes=[3,5,7,11,13,17],first=c%3,second=first+1+a%3,third=b%2?second:first;
+    const primes=[2,3,5,7,11,13],first=c%3,second=first+1+a%2,third=b%2?first+1:first;
     const value=primes[first]*primes[second]*primes[third];
     return ['Найди наименьший простой делитель '+value+'.',primes[first],
      'Проверяем простые числа по возрастанию. Разложение '+value+' = '+primes[first]+' · '+primes[second]+' · '+primes[third]+'.'];
    },
    product_divisibility_via_factors: ({a,b,c})=>{
-    const n=a%4+1,m=b%3+1,k=m+c%2,value=2**n*3**m*5,divisor=2**n*3**k;
+    const n=a%3+1,m=b%2+1,k=m+c%2,value=2**n*3**m*5,divisor=2**n*3**k;
     return checkStatement('Делится ли '+value+' на '+divisor+'?',m>=k,
      'Для делимости показатели простых множителей делимого должны быть не меньше показателей делителя. Двоек поровну, троек в делимом '+m+', в делителе '+k+'.');
    }
@@ -2131,8 +2139,11 @@ const reviewed = {
     polynomial([-(a**3),3],[-3*a*a*b,2],[-3*a*b*b,1],[-(b**3),0]),
     [polynomial([a**3,3],[-3*a*a*b,2],[3*a*b*b,1],[-(b**3),0]),polynomial([-(a**3),3],[-(b**3),0]),polynomial([-(a**3),3],[3*a*a*b,2],[-3*a*b*b,1],[-(b**3),0])],
     'Выносим множитель −1 из скобки. Куб (−1) равен −1, поэтому меняем знаки всех членов куба суммы.'),
-   compute_near_round_cube: ({a})=>['Вычисли куб числа '+(20-a)+', представив его как разность 20 и '+a+'.',(20-a)**3,
-    'Формула даёт 8 000 − '+1200*a+' + '+60*a*a+' − '+a**3+' = '+(20-a)**3+'.']
+   compute_near_round_cube: ({a,b})=>{
+    const middle=5+b%3,gap=1+a%3,x=middle-gap;
+    return ['Вычисли '+math(x+'³')+', представив '+x+' как '+middle+' − '+gap+'.',x**3,
+     'Подставляем в формулу (A − B)³: '+middle+'³ − 3 · '+middle+'² · '+gap+' + 3 · '+middle+' · '+gap+'² − '+gap+'³ = '+x**3+'.'];
+   }
   },
   {
    sum_opposite_cubes: ({a,b})=>['Найди коэффициент при x² в '+math('('+a+'x + '+b+')³ + ('+a+'x − '+b+')³')+'.',0,
@@ -2202,8 +2213,11 @@ const reviewed = {
     [monomial(a*a,2,0),monomial(-b*b,0,2)],
     [[monomial(a*a,2,0),monomial(b*b,0,2)],[monomial(a*a,2,0),monomial(-b,0,2)],[monomial(a*a,2,0),monomial(-b*b,0,2),monomial(a*b,1,1)]],
     'Получаем разность квадратов '+a+'x и '+b+'y. Члены при xy сокращаются.'),
-   near_round_product: ({a})=>['Вычисли '+math((100-a)+' · '+(100+a))+'.',10000-a*a,
-    'Множители имеют вид 100 − '+a+' и 100 + '+a+'. Получаем 100² − '+a+'² = '+(10000-a*a)+'.'],
+   near_round_product: ({a,b})=>{
+    const centre=10+5*(b%3),gap=a%6+1,result=centre*centre-gap*gap;
+    return ['Вычисли '+math((centre-gap)+' · '+(centre+gap))+'.',result,
+     'Множители отличаются от '+centre+' на '+gap+': ('+centre+' − '+gap+')('+centre+' + '+gap+'). По формуле разности квадратов получаем '+centre+'² − '+gap+'² = '+result+'.'];
+   },
    coefficient_for_middle_cancellation: ({a,b})=>['При каком k в '+math('('+a+'x + '+b+')('+a+'x + k)')+' исчезает член при x?',-b,
     'Средний коэффициент '+a+'('+b+' + k). Он равен нулю, если k = '+fmt(-b)+'.'],
    conjugate_with_higher_degree: ({a,b})=>polyChoice('Раскрой '+math('('+a+'x² + '+b+')('+a+'x² − '+b+')')+'.',polynomial([a*a,4],[-b*b,0]),
@@ -2721,8 +2735,11 @@ const reviewed = {
   {
    livestock_count: ({a,b})=>['На ферме куры и кролики. Всего '+(a+b)+' голов и '+(2*a+4*b)+' ног. Сколько кроликов?',b,
     'Пусть x — куры, y — кролики. '+system('x + y = '+(a+b),'2x + 4y = '+(2*a+4*b))+'. Удваиваем первое уравнение и вычитаем его из второго.'],
-   ticket_prices: ({a,b})=>['Взрослый билет стоит 100 руб., детский 50 руб. Купили '+(a+b)+' билетов за '+(100*a+50*b)+' руб. Сколько взрослых билетов?',a,
-    'Пусть x — взрослые, y — детские. '+system('x + y = '+(a+b),'100x + 50y = '+(100*a+50*b))+'. Вычитаем первое уравнение, умноженное на 50.'],
+   ticket_prices: ({a,b})=>{
+    const tickets=a+b,total=40*a+20*b;
+    return ['Взрослый билет на школьную выставку стоит 40 руб., детский — 20 руб. Купили '+tickets+' билетов за '+total+' руб. Сколько было взрослых билетов?',a,
+     'Если все '+tickets+' билетов считать детскими, вышло бы '+20*tickets+' руб. Каждый взрослый стоит на 20 руб. дороже. Разность '+(total-20*tickets)+' руб. делим на 20, получаем '+a+'.'];
+   },
    coins_of_two_values: ({a,b})=>['Есть '+(a+b)+' монет по 5 и 10 руб. Всего '+(5*a+10*b)+' руб. Сколько пятирублёвых монет?',a,
     'Пусть x — число пятирублёвых монет. '+system('x + y = '+(a+b),'5x + 10y = '+(5*a+10*b))+'. Умножаем первое уравнение на 10 и вычитаем второе. Получаем 5x = '+5*a+'.'],
    rectangle_from_two_conditions: ({a,b})=>['Периметр прямоугольника '+2*(2*a+b)+' см. Длина на '+b+' см больше ширины. Найди ширину (в см).',a,
@@ -2881,8 +2898,11 @@ const reviewed = {
   {
    successive_equal_percentage_changes: ({a})=>['Цену увеличили на '+a+'%, затем уменьшили на '+a+'% от новой цены. На сколько процентов итоговая цена ниже исходной?',rational(a*a,100),
     'Множители дают (1 + '+frac(a,100)+')(1 − '+frac(a,100)+') = 1 − '+frac(a*a,10000)+'. Снижение в процентах '+exact(rational(a*a,100))+'%.'],
-   increase_then_discount: ({a,b})=>['Цена '+10000+' руб. сначала выросла на '+a+'%, затем снизилась на '+b+'%. Найди итоговую цену (в руб.).',(100+a)*(100-b),
-    'Умножаем исходную цену на '+frac(100+a,100)+' и '+frac(100-b,100)+'. Получаем '+(100+a)*(100-b)+' руб.'],
+   increase_then_discount: ({a,b})=>{
+    const price=100*(2+a%5),up=5*(1+a%4),down=10*(1+b%3),after=price*(100+up)/100,end=rational(after*(100-down),100);
+    return ['Набор стоил '+price+' руб. Его цена выросла на '+up+'%, а затем снизилась на '+down+'% от новой цены. Сколько он стоит теперь?',end,
+     'После повышения: '+price+' · '+(100+up)+' : 100 = '+after+' руб.<br>Скидку считаем от '+after+' руб. Новая цена: '+after+' · '+(100-down)+' : 100 = '+fmt(end.n/end.d)+' руб.'];
+   },
    compare_percent_base: ({a,b})=>['Товар подешевел со '+100*a+' до '+(100-b)*a+' руб. Какой процент новой цены составляет снижение? Введи число без знака %. ',rational(100*b,100-b),
     'Снижение равно '+a*b+' руб. Делим его на новую цену '+(100-b)*a+' и умножаем на 100.'],
    percent_of_remaining_and_whole: ({a,b})=>['Со склада вывезли '+a+'% товара, затем '+b+'% остатка. Какой процент исходного количества вывезли всего?',rational(100*a+(100-a)*b,100),
@@ -3350,8 +3370,11 @@ const reviewed = {
   {
    sum_three_mixed_lengths: ({a,b,c})=>['Звенья ломаной имеют длины '+a+' дм, '+b+' см и '+c+' мм. Найди полную длину в миллиметрах.',100*a+10*b+c,
     'Переводим всё в миллиметры и складываем '+100*a+' + '+10*b+' + '+c+'.'],
-   differences_with_all_units: ({a,b,c})=>['От '+a+' м проволоки отрезали '+b+' см и '+c+' мм. Сколько миллиметров осталось?',1000*a-10*b-c,
-    'В исходной проволоке '+1000*a+' мм. Вычитаем '+10*b+' мм и '+c+' мм.'],
+   differences_with_all_units: ({a,b,c})=>{
+    const dm=a%4+2,cm=1+b%5,mm=1+c%9,answer=10*dm-cm-mm/10;
+    return ['От '+dm+' дм проволоки отрезали '+cm+' см и '+mm+' мм. Сколько сантиметров осталось?',rational(100*dm-10*cm-mm,10),
+     dm+' дм = '+10*dm+' см, а '+mm+' мм = '+fmt(mm/10)+' см. Вычитаем обе отрезанные части: '+10*dm+' − '+cm+' − '+fmt(mm/10)+' = '+fmt(answer)+' см.'];
+   },
    combine_measured_parts_in_centimetres: ({a,b,c})=>['Первую часть отрезка измерили от отметки '+a+' см до '+(a+b)+' см. Вторая часть равна '+c+' мм. Найди длину обеих частей в сантиметрах.',rational(10*b+c,10),
     'Длина первой части '+b+' см, второй '+fmt(c/10)+' см. Складываем и получаем '+fmt(b+c/10)+' см.'],
    start_mark_from_length: ({a,b,c})=>['Конец отрезка у отметки '+(a+b+c)+' см. Длина отрезка '+(10*b+c)+' мм. У какой отметки его начало? Ответ в миллиметрах.',10*(a+b+c)-(10*b+c),
@@ -3367,7 +3390,7 @@ const reviewed = {
    },
    add_two_angle_measures: ({a,b})=>['Внутренний луч делит угол на '+(20+a)+'° и '+(30+b)+'°. Найди весь угол в градусах.',50+a+b,
     'Складываем две части: '+(20+a)+' + '+(30+b)+' = '+(50+a+b)+'°.' ],
-   subtract_piece_of_angle: ({a,b})=>['Полный угол равен '+(60+a+b)+'°, одна его часть '+(25+a)+'°. Найди вторую часть (в градусах).',35+b,
+   subtract_piece_of_angle: ({a,b})=>['Угол равен '+(60+a+b)+'°, одна его часть '+(25+a)+'°. Найди вторую часть (в градусах).',35+b,
     'Вычитаем известную часть: '+(60+a+b)+' − '+(25+a)+' = '+(35+b)+'°.' ],
    amount_to_right_angle: ({a,b})=>['Сколько градусов надо прибавить к '+(45+a+b)+'°, чтобы получить прямой угол?',45-a-b,
     'Прямой угол равен 90°. Разность 90 − '+(45+a+b)+' = '+(45-a-b)+'°.' ]
@@ -3413,7 +3436,7 @@ const reviewed = {
    clockwise_turn: ({a,b})=>['Отсчёт '+a+'°. Прибор повернули в сторону увеличения на '+b+'°. Какой новый отсчёт?',a+b,
     'При повороте в сторону увеличения прибавляем величину поворота.'],
    counterclockwise_turn: ({a,b})=>['Отсчёт '+(45+a)+'° уменьшили на '+b+'°. Найди новый отсчёт.',45+a-b,
-    'Вычитаем '+b+'° из '+(45+a)+'°.'],
+    'Отсчёт уменьшился, значит вычитаем: '+(45+a)+'° − '+b+'° = '+(45+a-b)+'°.'],
    align_reference_zero: ({a,b})=>choice('До начала измерения ноль визира направлен на цель '+geometryLabels(a,b)[0]+'. Для отсчёта на цель '+geometryLabels(a,b)[1]+' что нужно сделать?',
     'Повернуть визир от первой цели ко второй',['Изменить расстояние между целями','Переставить прибор в точку второй цели','Сместить только отметку нуля'],
     'Искомый отсчёт показывает угловой поворот относительно первого направления.')
@@ -6425,7 +6448,7 @@ Object.assign(reviewed,{
    count_people_in_selected_slice:({a,b})=>{
     const m=textbookPie(a,b),i=b%4,total=20*(a+b);
     return tableTask(m,'Ответило '+total+' человек. Сколько выбрали «'+m.labels[i]+'»?',total*m.values[i]/100,
-     'Берём '+m.values[i]+'% от '+total+'.');
+     'Берём '+m.values[i]+'% от '+total+': '+total+' · '+m.values[i]+' : 100 = '+(total*m.values[i]/100)+' человек.');
    },
    combined_share_and_complement:({a,b})=>{
     const m=textbookPie(a,b),i=a%4,j=(i+1)%4;
@@ -7858,8 +7881,8 @@ Object.assign(reviewed,{
     'До 100% не хватает '+a+' и '+(a+b)+' процентных пунктов соответственно.'],
    infer_expected_rare_count:({a,b})=>['Риск ошибки равен 1 / '+(20*a)+'. Сколько ошибок в среднем ожидается при '+(20*a*b)+' запусках?',b,
     'Умножаем число запусков на вероятность ошибки.'],
-   compare_rare_by_count_and_size:({a,b})=>compare('Сравни вероятности ошибок. В модели A '+a+' ошибок из '+(100*a+b)+' равновозможных вариантов, в B '+2*a+' из '+(200*a+3*b)+'.',
-    rational(a,100*a+b),rational(2*a,200*a+3*b),'Нормируем по общему числу вариантов. После деления второго числителя и знаменателя на 2 у B знаменатель больше.'),
+   compare_rare_by_count_and_size:({a,b})=>compare('Сравни вероятности ошибок. В модели A '+a+' ошибок из '+(20*a+b)+' равновозможных вариантов, в B '+2*a+' из '+(40*a+3*b)+'.',
+    rational(a,20*a+b),rational(2*a,40*a+3*b),'Нормируем по общему числу вариантов. После деления второго числителя и знаменателя на 2 у B знаменатель больше.'),
    chance_of_no_error_twice:({a,b})=>{
     const n=a%6+10;
     return ['Один запуск даёт ошибку с вероятностью 1 / '+n+'. Два запуска независимы. Какова вероятность, что оба пройдут без ошибки?',
@@ -8447,10 +8470,94 @@ add('geo_basics','geo_compare_segments_angles','Сравнение отрезк�
 add('geo_basics','geo_angle_measure','Градусная мера угла',reviewedLessons.geo_angle_measure,null);
 add('geo_basics','geo_perpendicular_lines','Перпендикулярные прямые',reviewedLessons.geo_perpendicular_lines,null);
 
+// Preserve the original random draws and exercise families; tune only arithmetic-heavy templates.
+const compactAlgebra=new Set(['binomial_cube','sum_difference_cubes','combined_factorization',
+ 'factor_difference_squares','square_sum_difference','perfect_square_factor','common_factor','factorization_grouping',
+ 'divisibility_factorization','rational_arithmetic','functions_x2_x3','monomial_operations']);
+const compactVariants=new Set(['compute_product_square','expand_negative_cube','compare_nested_powers','compare_powers',
+ 'price_per_item','compare_purchases','journey_time','formula_with_units','product_and_quotient','nested_divisor',
+ 'multiply_one_for_elimination','fractional_expression_substitute','substitute_expression_both_sides',
+ 'ratios_from_two_purchases','prices_from_two_purchases','another_fraction_of_remainder','compare_fractional_parts',
+ 'ratio_to_initial_quantity','sum_fractions_of_same_whole','grouped_fraction_sum',
+ 'infer_expected_rare_count','compare_rare_by_count_and_size','compare_two_discounts','find_percent_part',
+ 'find_initial_from_percent','find_percent_ratio','discount_amount','original_price_after_increase','price_after_discount',
+ 'compare_percent_base','compute_relative_increase_from_bars','recover_missing_price_from_grand_total',
+ 'find_quantity_change_to_fit_budget','identify_population','determine_what_was_sampled',
+ 'count_sample_size','spot_selection_bias_from_time','choose_random_across_all_objects']);
+function g7PracticeNumbers(raw,variant,p){
+ const small=({a,b,c,y})=>({a:2+a%5,b:2+b%5,c:2+c%5,y:2+y%5});
+ if(raw==='higher_binomial_power'){
+  if(variant==='choose_three_constants')return {...small(p),a:1,b:1+p.b%3};
+  if(variant==='choose_two_constants'||variant==='recover_binomial_constant')return {...small(p),a:1+p.a%2,b:1+p.b%2};
+  return {...small(p),a:1+p.a%2,b:1+p.b%3};
+ }
+ if(raw==='combined_factorization'&&variant==='extract_double_difference')return {...small(p),a:2+p.a%3,b:2+p.b%3};
+ if(raw==='factor_difference_squares'&&variant==='factor_difference_twice')return {...small(p),a:2+p.a%3};
+ if(raw==='sum_difference_cubes'&&['compare_cancelled_cube_quotients','cubic_difference_quotient','cubic_sum_quotient'].includes(variant))return {...small(p),a:2+p.a%3,b:2+p.b%3};
+ if(raw==='divisibility_factorization')return {...small(p),a:2+p.a%4,b:2+p.b%4,c:2+p.c%4,y:2+p.y%4};
+ if(raw==='geo_polygon_angle_sum_intro')return {...p,a:2+p.a%5,b:2+p.b%4};
+ if(variant==='ticket_prices'||variant==='convenient_product'||variant==='convenient_square_below_round'||variant==='numeric_conjugate_and_fraction'||variant==='reverse_unit_consumption')return small(p);
+ if(raw==='binomial_cube'||raw==='sum_difference_cubes')return {...small(p),a:2+p.a%4,b:2+p.b%4,c:2+p.c%3};
+ if(variant==='compare_purchases')return {...small(p),a:2+p.a%4,b:2+p.b%4,c:2+p.c%4,y:2+p.y%4};
+ if(compactAlgebra.has(raw)||compactVariants.has(variant))return small(p);
+ return p;
+}
+const workedExamples={
+ "rational_numbers_forms": "<b>Конечная и периодическая дроби.</b> 3 : 4 = 0,75. При делении 1 : 3 остаток 1 повторяется, поэтому 1/3 = 0,(3). Скобки показывают повторяющуюся цифру.",
+ "rational_arithmetic": "<b>Сначала скобки.</b> (3/4 − 1/2) : 1/8. Представляем 1/2 как 2/4, поэтому в скобках 1/4. Деление заменяем умножением на 8: 1/4 · 8 = 2.",
+ "admissible_values": "<b>Проверь знаменатели.</b> В 1/(x − 2) + 1/(x + 3) запрещены x = 2 и x = −3: при каждом из них один знаменатель равен нулю.",
+ "equation_root_equivalence": "<b>Как проверить корень?</b> При x = 4 левая часть 3x + 1 равна 13. Если справа 13, то 4 — корень. Вычитание одного числа из обеих частей сохраняет все корни.",
+ "linear_equation_one_variable": "<b>Убрать скобку, собрать x, разделить.</b> 2(x − 3) = x + 1 → 2x − 6 = x + 1. Вычтем x и прибавим 6 к обеим частям: x = 7. Проверка: 2 · 4 = 8 и 7 + 1 = 8.",
+ "linear_equation_cases": "<b>Когда x исчез.</b> В 2(x + 3) = 2x + 6 после вычитания 2x получается 6 = 6, подходят все числа. Если справа было бы 2x + 7, вышло бы 6 = 7, корней нет.",
+ "equation_word_problems": "<b>Переведи условие в равенство.</b> В двух коробках 18 карандашей, в большой на 4 больше. Пусть в маленькой x, тогда в большой x + 4. Решаем x + (x + 4) = 18: x = 7. Проверка: 7 + 11 = 18.",
+ "formulas_dependencies": "<b>Не смешивай единицы.</b> Для коробки 2 дм × 3 см × 2 см сначала переведи 2 дм в 20 см. Тогда V = 20 · 3 · 2 = 120 см³.",
+ "number_intervals": "<b>Отметь границы.</b> В промежутке (−2; 3] число −2 не подходит, а 3 подходит. На прямой у −2 пустая точка, у 3 закрашенная.",
+ "function_graph_reading": "<b>От x к y.</b> Если на графике при x = 2 точка находится на высоте 3, то f(2) = 3. Чтобы найти x при y = 3, идём в обратном порядке: по горизонтали от y = 3 до графика, затем вниз или вверх к оси Ox.",
+ "linear_function": "<b>Что означают k и b?</b> У y = 2x − 1 при x = 0 получаем y = −1: это точка пересечения с Oy. От x = 0 до x = 1 значение y растёт с −1 до 1, то есть на 2.",
+ "piecewise_functions": "<b>Проверь границу.</b> Если f(x) = x + 2 при x &lt; 0 и f(x) = 3x при x ≥ 0, то f(−1) = 1 по первой ветви. При x = 0 выбираем вторую ветвь, поэтому f(0) = 0.",
+ "natural_power_definition": "<b>Где минус?</b> (−3)² = (−3) · (−3) = 9, потому что минус в основании. Без скобок −3² = −(3²) = −9.",
+ "power_properties": "<b>Вычитай показатели только у одинаковых оснований.</b> При x ≠ 0 и y ≠ 0 выражение (x⁵ · y³)/(x² · y) равно x³ · y². Показатели x и y считаем отдельно.",
+ "power_product_power": "<b>Два разных правила.</b> В (2x²)³ куб относится и к числу 2, и к x²: 2³ · (x²)³ = 8x⁶. Показатели 2 и 3 перемножаются, а не складываются.",
+ "monomial_operations": "<b>Сначала коэффициенты, потом буквы.</b> (−2x²y) · (3xy²) = −6x³y³. При возведении −2x²y в квадрат, наоборот, надо возвести −2 в квадрат и удвоить каждый показатель: 4x⁴y².",
+ "divisibility_factorization": "<b>Разложи на простые числа.</b> 60 = 2 · 30 = 2 · 2 · 15 = 2² · 3 · 5. Для проверки перемножь все множители обратно.",
+ "division_with_remainder": "<b>Остаток меньше делителя.</b> 29 = 6 · 4 + 5: частное 4, остаток 5. Запись 29 = 6 · 3 + 11 не подходит, поскольку 11 ≥ 6.",
+ "functions_x2_x3": "<b>Квадрат и куб ведут себя по-разному.</b> При x = −3 и x = 3 квадраты равны 9. Кубы равны соответственно −27 и 27.",
+ "common_factor": "<b>Проверяй раскрытием скобок.</b> В 6x² + 9x общий множитель 3x: делим 6x² и 9x на 3x, получаем 3x(2x + 3).",
+ "factorization_grouping": "<b>Добейся одинаковых скобок.</b> x² + 2x + 3x + 6 = x(x + 2) + 3(x + 2) = (x + 3)(x + 2).",
+ "square_sum_difference": "<b>Средний член обязателен.</b> (x − 3)² = x² − 2 · x · 3 + 9 = x² − 6x + 9. Квадрат разности не равен разности квадратов.",
+ "perfect_square_factor": "<b>Проверь не только края.</b> В x² − 8x + 16 края — квадраты x и 4. Средний член равен −2 · x · 4, поэтому получается (x − 4)².",
+ "difference_of_squares": "<b>Сумма на разность.</b> 18 · 22 = (20 − 2)(20 + 2) = 20² − 2² = 396. Не нужно умножать 18 на 22 столбиком.",
+ "factor_difference_squares": "<b>Проверь второй шаг.</b> x⁴ − 16 = (x² − 4)(x² + 4). Первый множитель ещё раскладывается: (x − 2)(x + 2)(x² + 4).",
+ "binomial_cube": "<b>Запиши формулу целиком.</b> (A + B)³ = A³ + 3A²B + 3AB² + B³, (A − B)³ = A³ − 3A²B + 3AB² − B³. Например, (x − 2)³ = x³ − 6x² + 12x − 8.",
+ "sum_difference_cubes": "<b>Первый знак бери из исходного выражения.</b> x³ + 8 = (x + 2)(x² − 2x + 4), а x³ − 8 = (x − 2)(x² + 2x + 4). Последний член второй скобки в обоих случаях положительный.",
+ "combined_factorization": "<b>Сначала общий множитель.</b> 2x³ − 18x = 2x(x² − 9). Затем разность квадратов: 2x(x − 3)(x + 3).",
+ "higher_binomial_power": "<b>Считай только нужный член.</b> В (x + 2)⁴ член с x³ получается так: в трёх скобках берём x, в одной 2. Скобку для 2 можно выбрать четырьмя способами, поэтому коэффициент равен 4 · 2 = 8.",
+ "linear_system_concept": "<b>Проверь обе строки.</b> Пара (2; 3) подходит системе x + y = 5 и y − x = 1. Пара (3; 2) подходит первой строке, но не второй: 2 − 3 = −1.",
+ "linear_system_substitution": "<b>Замени целое выражение.</b> Если y = x + 2 и x + y = 8, подставь x + 2 вместо y. Получится 2x + 2 = 8, откуда x = 3 и y = 5.",
+ "linear_system_addition": "<b>Сложи левые и правые части.</b> При x + y = 7 и x − y = 1 слагаемые с y уничтожаются. Получаем 2x = 8, x = 4. Подставляем в первую строку и находим y = 3.",
+ "linear_system_word_problems": "<b>Составь два разных равенства.</b> Купили 5 билетов. Детский стоит 20 руб., взрослый 40 руб., за всё отдали 160 руб. Если x и y — числа детских и взрослых билетов, то x + y = 5 и 20x + 40y = 160. После деления второй строки на 20 получаем x + 2y = 8. Вычитаем первую: y = 3, x = 2.",
+ "fraction_word_problems": "<b>Доля остатка не равна доле целого.</b> Из 24 м отрезали 1/4, осталось 18 м. Если потом отрезали 1/3 остатка, второй отрез равен 6 м, то есть 1/4 первоначальной длины.",
+ "percent_word_problems": "<b>Уточняй, от чего считаешь процент.</b> Цена 400 руб. выросла на 20%: получилось 480 руб. Затем скидка 25% от 480 составила 120 руб. Итоговая цена 360 руб.",
+ "direct_inverse_proportion": "<b>Проверь, что остаётся постоянным.</b> За 2 одинаковые тетради платят 60 руб., за 4 — 120 руб.: цена одной не меняется. При одном и том же пути удвоение скорости, наоборот, уменьшает время вдвое.",
+ "geo_length_units": "<b>Приведи к одной единице.</b> 3 дм = 30 см, 5 мм = 0,5 см. Если от 3 дм проволоки отрезать 2 см и 5 мм, останется 30 − 2 − 0,5 = 27,5 см.",
+ "geo_angle_measure": "<b>Угол и полный оборот — не одно и то же.</b> Если луч делит угол 85° на части и одна равна 30°, то другая равна 55°. Полный угол составляет 360°.",
+ "geo_field_angles": "<b>Если между отсчётами ноль.</b> От 350° до нуля 10°, от нуля до 20° ещё 20°. Поворот через ноль равен 30°, а в другую сторону — 330°. Меньший угол 30°.",
+ "geo_adjacent_vertical_angles": "<b>Не путай соседние и противоположные.</b> Если один угол при пересечении прямых равен 70°, то противоположный ему тоже 70°, а каждый смежный равен 180° − 70° = 110°.",
+ "geo_congruence_sas": "<b>Проверь, где находится угол.</b> Если AB = DE и AC = DF, то для признака нужны ∠A и ∠D: именно эти углы лежат между данными сторонами.",
+ "geo_triangle_medians_bisectors_altitudes": "<b>М, Б и В отвечают на разные вопросы.</b> Медиана делит сторону пополам, биссектриса делит угол пополам, высота перпендикулярна прямой с противоположной стороной.",
+ "geo_isosceles_properties_criteria": "<b>Найди основание.</b> Если AB = AC, основание BC. Если ∠B = 50°, то ∠C = 50°, значит ∠A = 180° − 100° = 80°.",
+ "geo_circle_chord_diameter": "<b>Радиус, хорда и диаметр.</b> При радиусе 4 см диаметр равен 8 см. Хорда соединяет две точки окружности, а диаметром называется лишь хорда, проходящая через центр.",
+ "geo_polygon_angle_sum_intro": "<b>Считай треугольники, а не диагонали.</b> Из одной вершины пятиугольник делится на 5 − 2 = 3 треугольника. Сумма внутренних углов равна 3 · 180° = 540°.",
+ "stat_arithmetic_mean": "<b>Сумма, затем деление.</b> У чисел 2, 2 и 8 среднее равно (2 + 2 + 8) : 3 = 4. Повторяющееся число учитываем каждый раз.",
+ "stat_pie_charts": "<b>Круг — это 100% и 360°.</b> Сектор в 25% занимает 360° : 4 = 90°. Если опросили 80 человек, этой доле соответствуют 80 : 4 = 20 человек.",
+ "stat_sample": "<b>Важно, кого спросили.</b> Если из всех учеников школы опросили только один класс, этот класс — выборка, вся школа — совокупность. Даже полный опрос одного класса не гарантирует, что его ответы описывают всю школу.",
+ "prob_unlikely_almost_certain": "<b>Маловероятное не значит невозможное.</b> Один красный шар из 20 даёт вероятность 1/20, а не 0. Вероятность вытащить шар другого цвета равна 19/20."
+};
 const previousQuestion=makeG7Question, previousLesson=g7Lesson;
 g7Lesson=function(id){
- const raw=rawCourseId(id),rule=reviewedLessons[raw]||rules[raw]?.rule;
- return rule?'<div class="g6-theory"><h3>Правило</h3><p>'+rule+'</p></div>':previousLesson(id);
+ const raw=rawCourseId(id),rule=reviewedLessons[raw]||rules[raw]?.rule,example=workedExamples[raw];
+ return rule?'<div class="g6-theory"><h3>Правило</h3><p>'+rule+'</p>'+
+  (example?'<h3>Пример по шагам</h3><p>'+example+'</p>':'')+'</div>':previousLesson(id);
 };
 makeG7Question=function(id,stageOverride=null){
  const raw=rawCourseId(id),topic=rules[raw],tiered=reviewed[raw];
@@ -8458,7 +8565,8 @@ makeG7Question=function(id,stageOverride=null){
  const d=Math.max(0,Math.min(2,Number.isInteger(stageOverride)?stageOverride:activeDifficulty()));
  if(tiered){
   const [variant,build]=g7Pick(Object.entries(tiered[d]));
-  const [text,answer,options,detail,attach]=build({a:ri(3,13),b:ri(2,13),c:ri(3,14),y:ri(2,13)});
+  const normal={a:ri(3,13),b:ri(2,13),c:ri(3,14),y:ri(2,13)};
+  const [text,answer,options,detail,attach]=build(g7PracticeNumbers(raw,variant,normal));
   const audit={variant,level:d};
   const sig=g7QuestionSig(raw,d,variant,[text,typeof answer==='object'?JSON.stringify(answer):answer]);
   let question;
