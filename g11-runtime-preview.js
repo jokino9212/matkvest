@@ -2,6 +2,18 @@
 (() => {
  "use strict";
  const content=globalThis.MK11_BANK;
+ const practiceCache=new Map();
+ function practicePool(id,stage){
+  const legacy=content.topics[id]?.[1][stage], edit=content.practiceEdits?.[id]?.[stage];
+  if(!edit)return legacy;
+  const key=id+":"+stage;
+  if(!practiceCache.has(key)){
+   const dropped=new Set(edit[1]);
+   practiceCache.set(key,[...legacy.filter(row=>!dropped.has(row[0])),...edit[0]]);
+  }
+  return practiceCache.get(key);
+ }
+ Object.defineProperty(content,"practicePool",{value:practicePool});
  const topic=(id)=>Object.hasOwn(content.topics,id)?content.topics[id]:null;
  const ids=content.active,types=["Алгебра","Геометрия","Вероятность и статистика"];
  const completed=()=>ids.reduce((n,id)=>n+completedStages(id),0);
@@ -12,17 +24,18 @@
  freshQuiz=function(id){
   const entry=topic(id);if(!entry)return prevFresh.apply(this,arguments);
   const stage=activeDifficulty(), pos=blockSession?.done||0;
+  const legacy=entry[1][stage], practice=practicePool(id,stage);
   if(!blockSession||pos>=blockSession.total)throw Error("MatKvest 11: invalid stage position");
   const lastPublished=content.previousLayouts?.[id]?.[stage]??entry[1][stage];
   const old=stage>0&&content.previousStages[id]?.[stage-1]||lastPublished;
   const rev=blockSession.mk11PoolRev;
-  const current=rev===content.revision;
-  const pool=current?entry[1][stage]:
-     rev==="base-3"?entry[1][stage].slice(0,40):
+  const current=rev===content.revision, variety4=rev==="variety-4";
+  const pool=current?practice:variety4?legacy:
+     rev==="base-3"?legacy.slice(0,40):
      blockSession.mk11PoolRev==="levels-2"?lastPublished:old;
   if(!pool)throw Error("MatKvest 11: stage pool missing");
   if(!blockSession.mk11Picks){
-   if(current){
+   if(current||variety4){
     const recent=new Map(historyList().map((sig,index)=>[sig,index]));
     blockSession.mk11Picks=variedPicks(pool,blockSession.total,row=>recent.get(id+":"+stage+":"+row[0])??-1);
    }else{
@@ -60,6 +73,10 @@
    const round=[...active.filter(k=>groups.get(k).fresh.length),...active.filter(k=>!groups.get(k).fresh.length)];
    if(!round.length)throw Error("MatKvest: not enough distinct exercises");
    // Rotate the first slot if the previous round ended on the same form.
+   if(picks.length===0){
+    const editorial=round.findIndex(k=>String(k).startsWith("new:")&&groups.get(k).fresh.length);
+    if(editorial>0)round.unshift(round.splice(editorial,1)[0]);
+   }
    if(round.length>1&&round[0]===previous)round.push(round.shift());
    for(const k of round){
     const g=groups.get(k);picks.push((g.fresh.length?g.fresh:g.seen).pop());
@@ -92,7 +109,7 @@
   const id=String(target.key||("g11:"+String(target.topicId).replace(/^g11:/,"")));
   const stage=target.stageIndex,entry=topic(id);
   if(!entry||![0,1,2].includes(stage))throw Error("MatKvest 11: invalid review topic");
-  const rows=entry[1][stage];
+  const rows=practicePool(id,stage);
   const candidates=exclude?rows.filter(v=>id+":"+stage+":"+v[0]!==exclude):rows;
   return questionFrom(id,stage,candidates[ri(0,candidates.length-1)]);
  }
@@ -214,6 +231,19 @@
   scrollTo(0,0);
  }
  function theory(id){
+  const card=content.lessonCards?.[id];
+  if(card){
+   const list=items=>items.map((step,i)=>String(i+1)+". "+mathText(step)).join("<br>");
+   const lines=(label,body)=>'<b>'+label+'</b><br>'+body;
+   return [
+    lines("Правило простыми словами",mathText(card.rule)),
+    lines("Как действовать",list(card.steps)),
+    lines("Пример",mathText(card.example.prompt)),
+    lines("Решение по шагам",list(card.example.steps)),
+    lines("Ответ",mathText(card.example.answer)),
+    lines("Частая ошибка",mathText(card.mistake))
+   ].join("<br><br>");
+  }
   const ex=topic(id)[1][0][0];
   return `<b>Учебный пример</b><br>${mathText(ex[0])}${ex[5]?.[1]?"<br>"+ex[5][1]:""}<br><br><b>Разбор учебного примера</b><br>${mathText(ex[1])}`;
  }
