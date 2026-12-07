@@ -49,6 +49,12 @@ function counting(d, limit = 9) {
   const row=Array.from({length:size},(_,i)=>i===position-1?'★':'○').join(' ');
   return numeric('На каком месте звезда, если считать слева? '+row,position,'Начинаем отсчёт слева. Место звезды — '+position+'.');
  }
+ if(ri(0,1)===0){
+  const size=ri(4,limit), left=ri(1,size-2),right=ri(left+2,size);
+  const row=Array.from({length:size},(_,i)=>i===left-1||i===right-1?'★':'○').join(' ');
+  return numeric('Сколько кружков между звёздами? '+row,right-left-1,
+   'Считай от первой звезды до второй. Сами звёзды не считай. Между ними '+(right-left-1)+'.');
+ }
  const size=ri(3,limit), position=ri(1,size), fromRight=size-position+1;
  const row=Array.from({length:size},(_,i)=>i===position-1?'★':'○').join(' ');
  return numeric('На каком месте звезда, если считать справа? '+row,fromRight,'Начинаем отсчёт справа. Место звезды — '+fromRight+'.');
@@ -60,7 +66,11 @@ const dailySequences=[
  ['взять лейку','набрать воду','полить цветок','убрать лейку'],
  ['взять лист','нарисовать картинку','раскрасить картинку','показать рисунок'],
  ['взять мяч','положить мяч на землю','ударить по мячу','догнать мяч'],
- ['взять конверт','вложить письмо','заклеить конверт','отнести письмо на почту']
+ ['взять конверт','вложить письмо','заклеить конверт','отнести письмо на почту'],
+ ['взять щётку','нанести пасту','почистить зубы','убрать щётку'],
+ ['взять яблоко','вымыть яблоко','вытереть яблоко','съесть яблоко'],
+ ['открыть коробку','достать пазл','собрать картинку','сложить детали обратно'],
+ ['взять стакан','налить воду','выпить воду','убрать стакан']
 ];
 
 function timeOrder(d) {
@@ -73,20 +83,25 @@ function timeOrder(d) {
  if(d===1) {
   const after=ri(0,1)===1, edge=after?ri(0,2):ri(1,3);
   const answer=sequence[edge+(after?1:-1)];
-  return select(row+'<br>Какое действие было сразу '+(after?'после':'перед')+' шагом '+(edge+1)+'?',answer,sequence,'Соседнее действие: '+answer+'.');
+  return select(row+'<br>Какое действие было сразу '+(after?'после шага ':'перед шагом ')+(edge+1)+'?',answer,sequence,'Соседнее действие: '+answer+'.');
  }
- return select('События идут по порядку:<br>'+row+'<br>Какое действие было после «'+first+'», но перед «'+third+'»?',sequence[index+1],sequence,'Между этими шагами было действие «'+sequence[index+1]+'».');
+ if(ri(0,1)===0)return select(row+'<br>Что было между «'+first+'» и «'+third+'»?',sequence[index+1],sequence,
+  'Это шаг '+(index+2)+': '+sequence[index+1]+'.');
+ const remaining=sequence.slice(index,index+3);
+ return select('Какой шаг пропущен?<br>'+remaining[0]+' → □ → '+remaining[2],remaining[1],sequence,
+  'По порядку: '+remaining.join(' → ')+'.');
 }
 
 function groups(d, difference) {
- const larger=ri(2,d===0?6:10), smaller=ri(1,larger-(difference?1:0));
+ const larger=ri(2,d===0?6:10), smaller=!difference&&ri(0,3)===0?larger:ri(1,larger-1);
  const leftFirst=ri(0,1)===0, a=leftFirst?larger:smaller, b=leftFirst?smaller:larger;
  const picture=visual('g1Groups',{a,b});
  if(difference) {
   const rest=larger-smaller, direction=leftFirst?'слева':'справа';
   if(d===0) return numeric('Соедини кружки парами. Сколько кружков осталось без пары?',rest,larger+' − '+smaller+' = '+rest,picture);
   if(d===1) return numeric('На сколько кружков '+direction+' больше?',rest,larger+' − '+smaller+' = '+rest,picture);
-  return numeric('Сколько кружков нужно добавить '+(leftFirst?'справа':'слева')+', чтобы стало поровну?',rest,smaller+' + '+rest+' = '+larger,picture);
+  if(ri(0,1)===0)return numeric('Сколько кружков нужно убрать '+direction+', чтобы стало поровну?',rest,larger+' − '+rest+' = '+smaller+'.',picture);
+  return numeric('Сколько кружков нужно добавить '+(leftFirst?'справа':'слева')+', чтобы стало поровну?',rest,smaller+' + '+rest+' = '+larger+'.',picture);
  }
  const more=ri(0,1)===1, where=a===b?'Поровну':(a>b)===more?'Слева':'Справа';
  if(d===0) return select('Где кружков '+(more?'больше':'меньше')+'?',where,['Слева','Справа','Поровну'],'Слева '+a+', справа '+b+'.',picture);
@@ -216,7 +231,7 @@ function smallTable(d) {
 }
 
 function measure(d, liquid) {
- const unit=liquid?'л':'кг', name=liquid?'воды':'яблок', a=ri(2,7), b=ri(1,8-a), total=a+b;
+ const unit=liquid?'л':'кг', name=liquid?'воды':'яблок', a=ri(2,7), b=d===0?(ri(0,2)===0?a:ri(1,8)):ri(1,8-a), total=a+b;
  const prompt=liquid?'В одной канистре ':'В одном пакете ', other=liquid?'в другой':'в другом';
  if(d===0) return select('Сравни: '+a+' '+unit+' □ '+b+' '+unit+'.',compare(a,b),signs,'Единицы одинаковые. Сравни '+a+' и '+b+'.');
  if(d===1) return numeric(prompt+a+' '+unit+' '+name+', '+other+' — '+b+' '+unit+'. Сколько '+unit+' вместе?',total,a+' + '+b+' = '+total+' ('+unit+').');
@@ -249,8 +264,11 @@ function twoStep(d) {
  const a=ri(2,d===2?7:9), b=ri(1,5), first=a+b;
  if(d===0) {
   const c=ri(1,3), result=first+c;
-  return numeric('На полке было '+a+' книг. Поставили ещё '+b+', а потом ещё '+c+'. Сколько книг стало?',result,
+  if(ri(0,1)===0)return numeric('Было '+a+' фишек. Дали ещё '+b+', потом ещё '+c+'. Сколько стало?',result,
    'Сначала '+a+' + '+b+' = '+first+'. Потом '+first+' + '+c+' = '+result+'.');
+  const start=first+c;
+  return numeric('Было '+start+' фишек. Убрали '+b+', потом ещё '+c+'. Сколько осталось?',a,
+   'Сначала '+start+' − '+b+' = '+(start-b)+'. Потом '+(start-b)+' − '+c+' = '+a+'.');
  }
  const removed=ri(1,Math.min(first-1,6)), result=first-removed;
  const path='Сначала '+a+' + '+b+' = '+first+'. Потом '+first+' − '+removed+' = '+result+'.';
@@ -263,30 +281,39 @@ function twoStep(d) {
 function tabular(d, subtraction) {
  const a=ri(2,9), b=ri(11-a,9), result=a+b, toTen=10-a, after=b-toTen;
  if(!subtraction) {
-  if(d===0) return numeric('Вычисли '+a+' + '+b+'.',result,a+' + '+toTen+' = 10; 10 + '+after+' = '+result+'.');
+  if(d===0) return numeric('Вычисли '+a+' + '+b+'.',result,'До 10 не хватает '+toTen+'. Берём их из '+b+'. Осталось прибавить '+after+': 10 + '+after+' = '+result+'.');
   if(d===1) return numeric('В сумме '+a+' + '+b+' сначала прибавь '+toTen+' до 10. Сколько ещё надо прибавить?',after,b+' − '+toTen+' = '+after+'.');
   return numeric('Сумма двух однозначных чисел — '+result+'. Первое слагаемое — '+a+'. Найди второе.',b,result+' − '+a+' = '+b+'. Проверка: '+a+' + '+b+' = '+result+'.');
  }
- if(d===0) return numeric('Вычисли '+result+' − '+b+'.',a,result+' − '+after+' = 10; 10 − '+toTen+' = '+a+'.');
+ if(d===0) return numeric('Вычисли '+result+' − '+b+'.',a,'Вычитаем '+after+' и получаем 10. Из '+b+' осталось вычесть '+toTen+': 10 − '+toTen+' = '+a+'.');
  if(d===1) return numeric('В примере '+result+' − '+b+' сначала вычли '+after+' и получили 10. Сколько осталось вычесть?',toTen,b+' − '+after+' = '+toTen+'.');
  return numeric('После вычитания из '+result+' осталось '+a+'. Какое число вычли?',b,result+' − '+a+' = '+b+'.');
 }
 
+function groupReview(d){return groups(d,true);}
 function review(d) {
  const n=ri(11,20), a=ri(2,9), b=ri(1,8);
  if(d===0) {
-  const type=ri(0,2);
+  const type=ri(0,4);
+  if(type===3)return counting(0);
+  if(type===4)return firstFive(0);
   if(type===0) return numeric('Какое число стоит перед '+n+'?',n-1,'Сделай один шаг назад: '+n+' − 1 = '+(n-1)+'.');
   if(type===1) return lines(0);
   return numeric('Вычисли '+a+' + '+b+'.',a+b,a+' + '+b+' = '+(a+b)+'.');
  }
  if(d===1) {
-  const type=ri(0,2);
+  const type=ri(0,4);
+  if(type===3)return compareNumbers(1);
+  if(type===4)return groupReview(1);
   if(type===0) return numeric('Записано '+n+' см. Сколько сантиметров окажется после одного полного дециметра?',n-10,n+' − 10 = '+(n-10)+' (см).');
   if(type===1) return measure(1,ri(0,1)===1);
   return numeric('Из '+n+' фишек убрали '+a+'. Сколько осталось?',n-a,n+' − '+a+' = '+(n-a)+'.');
  }
- if(ri(0,1)===0) return select('Вставь знак: '+n+' − '+a+' □ '+b+' + 3.',compare(n-a,b+3),signs,'Слева '+(n-a)+', справа '+(b+3)+'.');
+ const type=ri(0,4);
+ if(type===2)return twoStep(2);
+ if(type===3)return tabular(2,ri(0,1)===0);
+ if(type===4)return decimeters(2);
+ if(type===0) return select('Вставь знак: '+n+' − '+a+' □ '+b+' + 3.',compare(n-a,b+3),signs,'Слева '+(n-a)+', справа '+(b+3)+'.');
  const rest=n-b, add=ri(1,Math.min(8,20-rest)), result=rest+add;
  return numeric('Было '+n+' карандашей. Взяли '+b+', а потом положили ещё '+add+'. Сколько стало?',result,
   'Сначала '+n+' − '+b+' = '+rest+'. Потом '+rest+' + '+add+' = '+result+'.');
@@ -431,9 +458,18 @@ G1_GROUPS.splice(0,G1_GROUPS.length,...groupsByTextbook);
 
 const previousMakeQuestion=makeG1Question;
 makeG1Question=function(id,stage=null) {
- const item=newTopics.get(rawCourseId(id));
- if(!item)return previousMakeQuestion(id,stage);
+ const raw=rawCourseId(id),item=newTopics.get(raw);
  const d=stage===null?activeDifficulty():Math.max(0,Math.min(2,Number(stage)||0));
+ if(raw==='numbers_11_20'&&d===2){
+  const live=stage===null&&blockSession?.kind==='g1quiz'&&blockSession.key==='g1:numbers_11_20';
+  if(live?blockSession.done%3===2:ri(0,2)===0){
+   const ones=ri(1,8),more=ri(1,10-ones),answer=10+ones+more;
+   return g1NumberInput('Был 1 десяток палочек и ещё '+ones+' отдельно. Добавили '+more+' пал. Сколько палочек стало?',
+    answer,'Десяток — это 10. Сначала было '+(10+ones)+'. Прибавляем '+more+': получаем '+answer+'.',
+    'g1:numbers_11_20:2:tens_change:'+ones+':'+more,{templateId:'tens_change',model:{ones,more}});
+  }
+ }
+ if(!item)return previousMakeQuestion(id,stage);
  const {text,answer,options,explanation,picture}=item.generate(d);
  const signature='g1:'+item.id+':'+text+'|'+JSON.stringify(picture);
  const metadata={visual:picture,templateId:item.id};
@@ -447,11 +483,45 @@ freshG1Quiz=function(id) {
  return freshCandidate(()=>makeG1Question(id),question=>question.sig,90);
 };
 
+const studyGuide={
+ "count":"Указывай на каждый предмет один раз. Считаешь справа — начни с правого края. Считаешь между звёздами — сами звёзды пропусти.",
+ "time":"Представь, как ты это делаешь. Прочитать страницу можно только после того, как открыл книгу. Между «взял книгу» и «прочитал страницу» будет «открыл книгу».",
+ "group_compare":"Положи напротив каждого кружка по одной фишке. Если после составления пар остались фишки, фишек было больше. Если никто не остался, предметов поровну.",
+ "group_difference":"Соедини по одному кружку из каждой группы. В рядах из 5 и 3 кружков получатся 3 пары. Два кружка останутся без пары. Значит, 5 больше 3 на 2.",
+ "first_five":"Дотронься до каждой фигуры и скажи число. Последнее число — ответ. Если часть фигур закрыли, посчитай только те, которые видно.",
+ "first_signs":"Было 3 фишки, одну убрали. Значит, нужен минус: 3 − 1 = 2. Знак «равно» говорит, что слева и справа одно и то же число.",
+ "compare_lengths":"Если начала не совпадают, дальний конец может обмануть. Совмести начала или посчитай одинаковые клетки вдоль каждого отрезка.",
+ "lines":"Точка — одна отметка. Отрезок идёт прямо от одной отмеченной точки до другой. У ломаной каждый поворот отделяет одно звено от следующего.",
+ "compare_numbers":"Сначала найди большее число: 7 или 4. Ставь знак широкой стороной к 7. Если есть пример, сначала посчитай его, а потом сравни.",
+ "ten":"К 8 фишкам добавляй по одной: 9, 10. Добавили 2 фишки. Значит, 8 + 2 = 10.",
+ "change":"Слово «увеличь» значит, что предметов стало больше. С 4 шагни два раза вперёд: 5, 6. Чтобы уменьшить на 2, шагай назад.",
+ "steps_1_2":"Начни с 6. Один шаг назад — 5, второй — 4. Само число 6 в число шагов не входит.",
+ "sum_names":"Перед «равно» стоят два числа, которые складываем: 4 и 2. Это слагаемые. После «равно» стоит результат 6. Это сумма.",
+ "angle":"Совмести отмеченную точку с уголком листа и одну сторону с краем. Другая сторона тоже вдоль края — угол прямой. Если она внутри уголка, угол меньше прямого.",
+ "step_3":"Чтобы от 7 отнять 3, отними сначала 2: будет 5. Отними ещё 1: будет 4. Всего сделали три шага.",
+ "step_4":"От 5 шагни вправо на 2: будет 7. Ещё на 2: будет 9. Для вычитания на 4 сделай те же два шага по 2, но влево.",
+ "difference_story":"Если у одного 8 и у другого 5, убери из восьми столько, сколько есть у второго: 8 − 5 = 3. Столько же надо добавить второму, чтобы стало поровну.",
+ "commute":"Поменяй две кучки местами. В первой всё ещё 2 фишки, во второй 7. Места поменялись, но общее число фишек осталось 9.",
+ "rectangle":"У прямоугольника соседние стороны могут быть разной длины. У квадрата все четыре стороны равны. Если квадрат повернуть, он останется квадратом.",
+ "sum_link":"Вместе было 8 фишек. Красных 5. Убери из 8 красные и посчитай оставшиеся: 8 − 5 = 3.",
+ "sub_names":"Было 9, забрали 4, осталось 5. Число 9 — из него вычитают; 4 — его вычитают; 5 — результат, или разность.",
+ "sub_6_10":"Не уверен, что 8 − 3 = 5? Прибавь убранные 3 к оставшимся 5. Получится 8, значит, ответ верный.",
+ "kilogram":"Кг говорят о том, сколько весит предмет. Пакет на 5 кг тяжелее пакета на 3 кг. Чтобы узнать массу двух пакетов вместе, сложи 5 и 3.",
+ "liter":"В литрах измеряют, сколько жидкости налили. Если вместе 5 л, а в первой канистре 2 л, во второй 5 − 2 = 3 л.",
+ "decimeter":"Представь полоску длиной 10 см. Это 1 дм. Для 14 см отложи эту полоску: за ней останется ещё 14 − 10 = 4 см.",
+ "tens_ones":"Положи рядом связку из 10 палочек и 4 отдельные палочки. Убери связку — останется 4. Убери отдельные — останется 10.",
+ "two_step":"После первого действия спроси себя: это уже ответ или надо ещё посчитать? Сначала узнай, сколько книг было после прибавления, затем из этого числа вычти то, что убрали.",
+ "table_add":"В примере 8 + 5 отложи из пяти сначала 2. Получится 10. Осталось прибавить ещё 3: будет 13.",
+ "table_sub":"В примере 13 − 5 сначала убери 3, чтобы дойти до 10. Из пяти осталось убрать 2. Получится 8.",
+ "review":"Посмотри, о чём спрашивают. Если убрали предметы, вычитай; если добавили, складывай. В задаче с двумя действиями считай по порядку, а длины сначала запиши в одинаковых единицах."
+};
 const previousTheory=g1TheoryHtml;
 g1TheoryHtml=function(id) {
  const item=newTopics.get(rawCourseId(id));
  if(!item)return previousTheory(id);
- return '<div class="elementary-theory"><p><b>'+esc(item.rule)+'</b></p><div class="elementary-example">'+esc(item.example)+'</div></div>';
+ const note=studyGuide[rawCourseId(id).replace(/^moro_/,'')];
+ return '<div class="elementary-theory"><p><b>'+esc(item.rule)+'</b></p><div class="elementary-example">'+esc(item.example)+'</div>'+
+  (note?'<p><b>Попробуй так:</b> '+esc(note)+'</p>':'')+'</div>';
 };
 
 const previousVisual=quizVisualHtml;
