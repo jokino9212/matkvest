@@ -3,7 +3,7 @@
  "use strict";
  const content=globalThis.MK11_BANK;
  const practiceCache=new Map();
- function practicePool(id,stage){
+ function previousPracticePool(id,stage){
   const legacy=content.topics[id]?.[1][stage], edit=content.practiceEdits?.[id]?.[stage];
   if(!edit)return legacy;
   const key=id+":"+stage;
@@ -13,7 +13,21 @@
   }
   return practiceCache.get(key);
  }
- Object.defineProperty(content,"practicePool",{value:practicePool});
+ function practicePool(id,stage){
+  const old=previousPracticePool(id,stage), plan=content.detailedPractice?.[id]?.[stage];
+  if(!plan)return old;
+  const key="detailed:"+id+":"+stage;
+  if(!practiceCache.has(key)){
+   const rows=plan.map(ref=>typeof ref==="number"?old[ref]:ref);
+   if(rows.some(row=>!Array.isArray(row)))throw Error("MatKvest 11: invalid curriculum reference");
+   practiceCache.set(key,rows);
+  }
+  return practiceCache.get(key);
+ }
+ Object.defineProperties(content,{
+  practicePool:{value:practicePool},
+  previousPracticePool:{value:previousPracticePool}
+ });
  const topic=(id)=>Object.hasOwn(content.topics,id)?content.topics[id]:null;
  const ids=content.active,types=["Алгебра","Геометрия","Вероятность и статистика"];
  const completed=()=>ids.reduce((n,id)=>n+completedStages(id),0);
@@ -29,15 +43,18 @@
   const lastPublished=content.previousLayouts?.[id]?.[stage]??entry[1][stage];
   const old=stage>0&&content.previousStages[id]?.[stage-1]||lastPublished;
   const rev=blockSession.mk11PoolRev;
-  const current=rev===content.revision, variety4=rev==="variety-4";
-  const pool=current?practice:variety4?legacy:
+  const current=rev===content.revision, variety4=rev==="variety-4", lessons5=rev==="lessons-5";
+  const pool=current?practice:lessons5?previousPracticePool(id,stage):variety4?legacy:
      rev==="base-3"?legacy.slice(0,40):
      blockSession.mk11PoolRev==="levels-2"?lastPublished:old;
   if(!pool)throw Error("MatKvest 11: stage pool missing");
   if(!blockSession.mk11Picks){
-   if(current||variety4){
+   if(current||variety4||lessons5){
     const recent=new Map(historyList().map((sig,index)=>[sig,index]));
-    blockSession.mk11Picks=variedPicks(pool,blockSession.total,row=>recent.get(id+":"+stage+":"+row[0])??-1);
+    const recentAge=row=>recent.get(id+":"+stage+":"+row[0])??-1;
+    blockSession.mk11Picks=current&&content.detailedPractice
+       ?detailedPicks(pool,blockSession.total,recentAge)
+       :variedPicks(pool,blockSession.total,recentAge);
    }else{
     const order=shuffleOptions(Array.from({length:blockSession.total},(_,i)=>i%2));
     const candidates=[0,1].map(f=>{
@@ -85,6 +102,33 @@
    }
   }
   return picks;
+ }
+ // For new blocks require distinct families in the first cycle. Skip recently
+ // seen prompts globally when enough families and questions remain.
+ function detailedPicks(pool,total,recentAge){
+  const groups=new Map();
+  pool.forEach((row,index)=>{
+   if(!groups.has(row[4]))groups.set(row[4],{items:[],used:0,tag:row[4]});
+   groups.get(row[4]).items.push(index);
+  });
+  const lanes=[...groups.values()];
+  for(const lane of lanes)lane.items=shuffleOptions(lane.items).sort((a,b)=>{
+   const x=recentAge(pool[a]),y=recentAge(pool[b]);return (x<0?-100:-x)-(y<0?-100:-y);
+  });
+  const result=[];let last=null;
+  while(result.length<total){
+   const available=shuffleOptions(lanes.filter(x=>x.items.length));
+   if(!available.length)throw Error("MatKvest 11: detailed practice pool exhausted");
+   const coverage=result.length<Math.min(4,lanes.length);
+   const fresh=available.filter(x=>recentAge(pool[x.items[0]])<0);
+   const least=Math.min(...available.map(x=>x.used));
+   const usable=coverage?available.filter(x=>x.used===least):(fresh.length?fresh:available);
+   usable.sort((a,b)=>Number(a===last)-Number(b===last)||
+      (result.length===0?Number(String(b.tag).startsWith("deep:"))-Number(String(a.tag).startsWith("deep:")):0)||
+      a.used-b.used||Number(recentAge(pool[a.items[0]])>=0)-Number(recentAge(pool[b.items[0]])>=0));
+   last=usable[0];result.push(last.items.shift());last.used++;
+  }
+  return result;
  }
  const mathText=globalThis.mkSeniorMath.text;
  function questionFrom(id,stage,picked){
@@ -231,17 +275,21 @@
   scrollTo(0,0);
  }
  function theory(id){
-  const card=content.lessonCards?.[id];
+  const card=content.detailedLessons?.[id]||content.lessonCards?.[id];
   if(card){
    const list=items=>items.map((step,i)=>String(i+1)+". "+mathText(step)).join("<br>");
    const lines=(label,body)=>'<b>'+label+'</b><br>'+body;
    return [
     lines("Правило простыми словами",mathText(card.rule)),
+    ...(card.why?[lines("Как понять правило",mathText(card.why))]:[]),
     lines("Как действовать",list(card.steps)),
     lines("Пример",mathText(card.example.prompt)),
     lines("Решение по шагам",list(card.example.steps)),
     lines("Ответ",mathText(card.example.answer)),
-    lines("Частая ошибка",mathText(card.mistake))
+    lines("Частая ошибка",mathText(card.mistake)),
+    ...(card.application?[lines("Ещё один пример",mathText(card.application.prompt)+
+      (card.application.visual?"<br>"+card.application.visual:"")+"<br>"+mathText(card.application.solution)+
+      "<br><b>Ответ:</b> "+mathText(card.application.answer))]:[])
    ].join("<br><br>");
   }
   const ex=topic(id)[1][0][0];
@@ -257,7 +305,7 @@
  function start(id,index){
   if(!topic(id)||!stageUnlocked(id,index))return;
   beginBlock(id,index,"g11quiz");
-  blockSession.mk11PoolRev=content.revision;
+  blockSession.mk11PoolRev=content.detailedPractice?.[id]?.[index]?content.revision:"lessons-5";
   quiz(id);
  }
  function quiz(id,render=nextQ){
