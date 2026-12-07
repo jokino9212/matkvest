@@ -47,7 +47,7 @@ function orderWithin1000(d) {
 }
 
 function addSub(d, limit) {
- const scale=limit===1000?1:100;
+ const scale=limit===1000?1:10;
  if(d===0) {
   const first=100*ri(2,5)+10*ri(3,5)+ri(3,5), second=100*ri(1,2)+10*ri(1,3)+ri(1,3);
   const subtract=ri(0,1)===1, a=first*scale, b=second*scale, sign=subtract?'−':'+', result=subtract?a-b:a+b;
@@ -66,19 +66,19 @@ function addSub(d, limit) {
 function multiply(d, mode) {
  const bounds={
   small:[[11,29],[31,96],[32,99]],
-  one:[[123,854],[1206,9908],[1205,9509]],
-  trailing:[[12,89],[121,879],[103,900]],
-  trailingOne:[[12,89],[121,879],[130,900]],
-  double:[[12,96],[123,862],[101,909]],
-  triple:[[12,96],[110,745],[102,890]]
+  one:[[123,464],[201,720],[205,889]],
+  trailing:[[12,44],[21,58],[26,84]],
+  trailingOne:[[12,32],[21,49],[12,49]],
+  double:[[12,46],[24,78],[33,95]],
+  triple:[[12,28],[21,48],[25,69]]
  };
  const [low,high]=bounds[mode][d];
  const raw=ri(low,high), nonRound=d===1&&raw%10===0?raw+1:raw;
- const a=nonRound*(mode==='trailingOne'?10**(d+1):1);
+ const a=nonRound*(mode==='trailingOne'?10**(d===2?2:1):1);
  const b={
   small:()=>ri(2,9),one:()=>ri(2,9),trailingOne:()=>ri(2,9),
-  trailing:()=>ri(2,d===0?9:89)*10**(d===2?ri(2,3):1),
-  double:()=>10*ri(1,9)+ri(2,9),triple:()=>100*ri(1,8)+10*(d===2?0:ri(1,9))+ri(2,9)
+  trailing:()=>ri(2,d===0?6:9)*10**(d===2?2:1),
+  double:()=>10*ri(1,4)+ri(2,9),triple:()=>100*ri(1,2)+10*(d===2?0:ri(1,4))+ri(2,9)
  }[mode]();
  const result=a*b, parts=[...String(b)].map((digit,i)=>Number(digit)*10**(String(b).length-i-1)).filter(Boolean);
  if(d===0) return number(`Вычисли ${format(a)} × ${format(b)}.`,result,`${format(a)} × ${format(b)} = ${format(result)}.`);
@@ -103,11 +103,11 @@ function multiply(d, mode) {
 function divide(d, mode) {
  const divisor={
   small:()=>ri(2,9),one:()=>ri(2,9),
-  trailing:()=>ri(2,d===0?9:49)*10**(d===2?ri(2,3):1),
-  double:()=>ri(11,99),triple:()=>ri(101,999)
+  trailing:()=>ri(2,d===0?6:9)*10**(d===2?2:1),
+  double:()=>ri(11,49),triple:()=>ri(101,169)
  }[mode]();
- const [lo,hi]=mode==='small'?[[11,35],[36,74],[47,90]][d]:[[12,79],[101,590],[1001,2909]][d];
- const quotient=d===1&&mode==='one'?100*ri(1,8)+ri(1,9):ri(lo,hi), dividend=divisor*quotient;
+ const [lo,hi]=mode==='small'?[[11,35],[26,49],[37,80]][d]:[[9,29],[16,39],[21,59]][d];
+ const quotient=d===1&&mode==='one'?100*ri(1,3)+ri(1,9):ri(lo,hi), dividend=divisor*quotient;
  if(d===0) return number(`Вычисли ${format(dividend)} : ${format(divisor)}.`,quotient,
   `Проверка: ${format(quotient)} × ${format(divisor)} = ${format(dividend)}.`);
  if(d===1){
@@ -236,8 +236,14 @@ const units = {
 };
 
 function convert(d, kind, pairs=units[kind]) {
- const [small,big,factor]=pairs[d===0?ri(0,Math.min(1,pairs.length-1)):ri(0,pairs.length-1)];
- const amount=ri(2,24), base=amount*factor;
+ if(kind==='area'&&d===2&&ri(0,3)===0){
+  const v=ri(2,8);
+  return number(`Один квадратный километр равен миллиону квадратных метров. Сколько миллионов квадратных метров в ${v} км²?`,v,
+   `Каждый квадратный километр даёт один миллион квадратных метров. Для ${v} км² получается ${v} миллионов м².`);
+ }
+ const practicalPairs=pairs.filter(pair=>pair[2]<=1000);
+ const [small,big,factor]=practicalPairs[d===0?ri(0,Math.min(1,practicalPairs.length-1)):ri(0,practicalPairs.length-1)];
+ const amount=ri(2,factor>=1000?4:factor>=100?8:18), base=amount*factor;
  if(d===0) return number(`Сколько ${small} в ${amount} ${big}?`,base,
   `1 ${big} = ${format(factor)} ${small}<br>${amount} × ${format(factor)} = ${format(base)}`,small);
  if(d===1){
@@ -263,7 +269,7 @@ function gridArea(d) {
   return `<rect x="${x}" y="${y}" width="17" height="17" fill="${background}" stroke="#4c6a76"/>${half?`<path d="M${x} ${y}h17l-17 17z" fill="#80bed3" stroke="#4c6a76"/>`:''}`;
  }).join('');
  const fullCells = whole-partial;
- const side = d < 2 ? ri(1,3)*2 : ri(4,8)*2, area = side*side;
+ const side = d < 2 ? ri(1,3)*2 : ri(2,4)*2, area = side*side;
  const answer = (fullCells+partial/2)*area;
  const svg = `<svg width="${width*17+8}" height="${height*17+8}" viewBox="0 0 ${width*17+8} ${height*17+8}" role="img" aria-label="Палетка с закрашенными клетками">${cells}</svg>`;
  const another=area*ri(1,3);
@@ -276,11 +282,12 @@ function gridArea(d) {
 }
 
 function clock(d) {
- const minute=ri(0,4)*5, hour=ri(8,17), display=time=>`${Math.floor(time/60)%24}:${String(time%60).padStart(2,'0')}`;
+ const minute=ri(0,9)*5, hour=ri(8,17), display=time=>`${Math.floor(time/60)%24}:${String(time%60).padStart(2,'0')}`;
  if(d===0){
   const start=hour*60+minute, length=ri(1,7)*5, end=start+length;
   return number(`Занятие началось в ${display(start)}, закончилось в ${display(end)}. Сколько минут оно длилось?`,length,
-   `Час тот же. Вычитаем минуты: ${end%60} − ${start%60} = ${length} мин.`,'мин');
+   Math.floor(start/60)===Math.floor(end/60)?`Час тот же. Вычитаем минуты: ${end%60} − ${start%60} = ${length} мин.`:
+    `До начала следующего часа ${60-start%60} мин, затем ещё ${end%60} мин. Всего ${60-start%60} + ${end%60} = ${length} мин.`,'мин');
  }
  if(d===1){
   const start=hour*60+ri(8,11)*5, length=ri(7,14)*5, end=start+length;
@@ -351,7 +358,7 @@ function fractionsOf(d) {
 function quantityOperation(d, product) {
  const kind=pickOne(['length','mass','time']);
  const [small,big,factor]=pickOne(units[kind].filter(pair=>pair[2]<=1000&&pair[1]!=='в.'));
- const major=ri(2,12+d*4), minor=ri(1,factor-1), value=major*factor+minor;
+ const major=ri(2,factor===1000?4:8+d), minor=ri(1,Math.min(factor-1,99)), value=major*factor+minor;
  const sign=ri(0,1)===1?'−':'+';
  if(d===0){
   const b=ri(1,major-1), count=ri(2,8);
@@ -371,7 +378,7 @@ function quantityOperation(d, product) {
   return number(`Чтобы получить ${format(total)} ${small}, несколько раз взяли по ${major} ${big} ${minor} ${small}, а затем прибавили ${other} ${small}. Сколько раз взяли эту величину?`,
    count,`${major} × ${factor} + ${minor} = ${value} (${small})<br>${format(total)} − ${other} = ${format(value*count)}<br>${format(value*count)} : ${value} = ${count}`);
  }
- const major2=ri(1,major-1), minor2=ri(1,factor-1), value2=major2*factor+minor2;
+ const major2=ri(1,major-1), minor2=ri(1,Math.min(factor-1,99)), value2=major2*factor+minor2;
  return number(`На сколько ${small} величина ${major} ${big} ${minor} ${small} больше величины ${major2} ${big} ${minor2} ${small}?`,
   value-value2,`${major} × ${factor} + ${minor} = ${value}<br>${major2} × ${factor} + ${minor2} = ${value2}<br>${value} − ${value2} = ${value-value2} (${small})`,small);
 }
@@ -484,7 +491,7 @@ function groupedSum(d) {
 }
 
 function writtenSubtract(d) {
- const a=ri([22,103,1028][d],[99,997,9998][d])*10**(d===0?1:2), b=ri(d===0?102:111,a-(d===2?100:20));
+ const a=ri([22,103,205][d],[99,389,699][d])*10, b=ri(d===0?102:111,a-(d===2?100:20));
  if(d===0) return number(`Вычисли столбиком ${a} − ${b}. Запиши разность.`,a-b,`Проверка: ${a-b} + ${b} = ${a}.`);
  if(d===1) {
   const withUnits=b%10===0?b+1:b;
@@ -497,7 +504,7 @@ function writtenSubtract(d) {
 }
 
 function trailingBoth(d) {
- const a=ri(12,99+d*50), b=ri(2,8+d*7), k=1+d, left=a*10**k, right=b*10;
+ const a=ri(12,37+d*7), b=ri(2,7+d*2), k=d===2?2:1, left=a*10**k, right=b*10;
  const out=left*right, zeros=k+1;
  if(d===0) return number(`Вычисли ${format(left)} × ${format(right)}.`,out,
   `${a} × ${b} = ${a*b}<br>${a*b} × ${format(10**zeros)} = ${format(out)}`);
@@ -522,11 +529,11 @@ function remainderStages(d, divisor, quotient, rest) {
 
 function remainderPowers(d) {
  const divisor=[10,100,1000][d];
- return remainderStages(d,divisor,ri(12,987),ri(1,divisor-1));
+ return remainderStages(d,divisor,ri(3,13),ri(1,divisor-1));
 }
 
 function cubed(d) {
- const n=ri(2,12+d*3);
+ const n=ri(2,d===2?8:9);
  if(d===0) return number(`Вычисли ${n}<sup>3</sup>.`,n**3,`${n}<sup>3</sup> = ${n} × ${n} × ${n} = ${n**3}.`);
  if(d===1){
   const second=n+ri(1,4);
@@ -539,7 +546,7 @@ function cubed(d) {
 }
 
 function box(d) {
- const a=ri(3,18+d*6), b=ri(4,14+d*3), c=ri(5,25+d*3), volume=a*b*c;
+ const a=ri(3,9+d), b=ri(4,9+d), c=ri(3,8+d), volume=a*b*c;
  if(d===0) return number(`Найди объём прямоугольного параллелепипеда со сторонами ${a} см, ${b} см и ${c} см.`,volume,
   `${a} × ${b} × ${c} = ${volume} (см³).`,'см³');
  if(d===1) return number(`У прямоугольной коробки длина ${a} см, ширина ${b} см, высота ${c} см. Какова сумма длин её 12 рёбер?`,
@@ -674,7 +681,7 @@ const chapters = [
  {part:2,title:'Деление на двузначное и трёхзначное число',icon:'➗',topics:[
   topic('moro_div_double','Письменное деление на двузначное число',d=>divide(d,'double'),'Подбери цифру частного и проверь её умножением на делитель.'),
   topic('moro_div_double_rest','Деление с остатком на двузначное число',d=>{
-   const divisor=ri(11,99), quotient=ri([2,11,102][d],[9,97,990][d]);
+   const divisor=ri(11,45), quotient=ri([2,11,21][d],[9,38,59][d]);
    return remainderStages(d,divisor,quotient,ri(1,divisor-1));
   },'Остаток должен быть меньше делителя. При проверке прибавь остаток к произведению.'),
   topic('moro_circle','Окружность и круг. Радиус и диаметр',circle,'Диаметр проходит через центр и равен двум радиусам.'),
@@ -706,10 +713,147 @@ function getTopic(key) {
  return keyGrade(key)===4 ? catalog.get(rawCourseId(key)) : undefined;
 }
 
+const multiplicationModes={
+ moro_small_multiply:'small',moro_mul_one:'one',moro_mul_trailing_one:'trailingOne',moro_mul_zeros:'trailing',
+ moro_mul_two_zeros:'both',moro_mul_double:'double',moro_mul_triple:'triple'
+};
+const divisionModes={moro_small_divide:'small',moro_div_one:'one',moro_div_zeros:'trailing',moro_div_double:'double',moro_div_triple:'triple'};
+function compactFactors(m,d){
+ const a=m==='small'?ri(12,49):m==='triple'?ri(11,27):m==='double'?ri(24,67):ri(22,86);
+ const b=m==='triple'?ri(102,149):m==='double'?ri(12,47):ri(2,8);
+ if(m==='trailingOne')return [a*10**(d===2?2:1),b];
+ if(m==='trailing')return [a,b*10**(d===2?2:1)];
+ if(m==='both')return [10*a,10*b];
+ return [a,b];
+}
+function alternateMultiply(m,d,v){
+ const [a,b]=compactFactors(m,d),raw=a*b,small=ri(2,7),c=d===2&&a>=100?small*10:small;
+ if(v===1){
+  if(d===0)return choice(`Какая запись даст тот же результат, что ${format(a)} × ${format(b)}?`,
+   `${format(b)} × ${format(a)}`,[`${format(a)} + ${format(b)}`,`${format(a)} × ${format(b+1)}`], 'При перестановке множителей произведение сохраняется.');
+  if(d===1)return number(`Вычисли ${format(a)} × ${format(b+1)}. Известно, что ${format(a)} × ${format(b)} = ${format(raw)}.`,raw+a,
+   `Один множитель увеличился на 1, поэтому прибавляем ещё ${format(a)}: ${format(raw)} + ${format(a)} = ${format(raw+a)}.`);
+  return number(`В первой партии ${format(a)} упаковок по ${format(b)} предметов. Из них убрали ${format(c)} упаковок. Сколько предметов осталось?`,(a-c)*b,
+   `Сначала находим число оставшихся упаковок: ${format(a)} − ${format(c)} = ${format(a-c)}. Затем умножаем на ${format(b)}.`);
+ }
+ if(d===0)return number(`Вычисли произведение ${format(a)} × ${format(b)} и запиши цифру единиц результата.`,raw%10,
+  `Единицы результата определяются произведением цифр единиц: ${a%10} × ${b%10} = ${(a%10)*(b%10)}. Последняя цифра ${raw%10}.`);
+ if(d===1){
+  const f=b>=100?100:b>=10?10:1,head=f===1?b-1:Math.floor(b/f)*f;
+  return number(`При умножении ${format(a)} на ${format(b)} разложили второй множитель на ${format(head)} и ${b-head}. Найди сумму двух неполных произведений.`,raw,
+   `Умножаем ${format(a)} на каждую часть: ${format(a*head)} + ${format(a*(b-head))} = ${format(raw)}.`);
+ }
+ return number(`Из произведения ${format(a)} × ${format(b)} вычли ${format(raw-a)}. Чему равен результат?`,a,
+  `Результат равен ${format(raw)} − ${format(raw-a)} = ${format(a)}. Проверяем сложением: ${format(a)} + ${format(raw-a)} = ${format(raw)}.`);
+}
+function alternateDivide(m,d,v){
+ const b=m==='triple'?ri(101,129):m==='double'?ri(12,35):m==='trailing'?10*ri(2,13):ri(2,8);
+ const q=ri(d===0?7:12,d===2?57:35),n=b*q,add=ri(2,6);
+ if(v===1){
+  if(d===0)return number(`Деление ${format(n)} : ${format(b)} выполнили без остатка. Какое число надо умножить на ${format(b)}, чтобы проверить ответ?`,q,
+   `Ищем число групп: ${format(n)} : ${format(b)} = ${q}. Проверка: ${q} × ${format(b)} = ${format(n)}.`);
+  if(d===1)return number(`Из ${format(n)} листов сделали пачки по ${format(b)} листов. Затем добавили ещё ${add} таких же пачек. Сколько стало пачек?`,q+add,
+   `Сначала делим ${format(n)} на ${format(b)}: ${q} пачек. Затем прибавляем ${add}.`);
+  return number(`Есть ${format(n)} листов. ${format(b*add)} листов оставили для урока, остальные разложили поровну по ${format(b)} в пачку. Сколько пачек сделали?`,q-add,
+   `Для пачек осталось ${format(n-b*add)} листов. Делим их на размер пачки: ${format(n-b*add)} : ${format(b)} = ${q-add}.`);
+ }
+ if(d===0)return choice(`Как проверить, что ${format(n)} : ${format(b)} = ${q}?`,
+  `${format(b)} × ${q} = ${format(n)}`,[`${format(b)} + ${q} = ${format(n)}`,`${format(n)} × ${q} = ${format(b)}`], 'Частное умножаем на делитель. Должно получиться делимое.');
+ if(d===1)return number(`Первое деление: ${format(n)} : ${format(b)}. Во втором делимое на ${format(b*add)} больше, а делитель тот же. На сколько второе частное больше?`,add,
+  `Сравниваем только добавленные ${format(b*add)} единиц. Делим их на тот же делитель ${format(b)}, получаем ${add}.`);
+ return number(`На полке ${format(n+b*add)} тетрадей. Их разложили по ${format(b)} в пачку, а ${add} пачек отдали. Сколько тетрадей в оставшихся пачках?`,n,
+  `Всего было ${q+add} пачек. После передачи осталось ${q}. Умножаем ${q} на ${format(b)}: ${format(n)} тетрадей.`);
+}
+function alternateTopic(id,d,v){
+ if(multiplicationModes[id])return alternateMultiply(multiplicationModes[id],d,v);
+ if(divisionModes[id])return alternateDivide(divisionModes[id],d,v);
+ const a=ri(3,9),b=ri(4,11),c=ri(2,5);
+ switch(id){
+ case 'moro_order_1000':
+  if(!d)return v===1?number(`Вычисли ${a*b} : ${a} + ${c}.`,b+c,`Деление раньше сложения: ${a*b} : ${a} = ${b}. Потом ${b} + ${c} = ${b+c}.`):number(`Вычисли ${a*(b+c)} − ${a} × ${c}.`,a*b,`Сначала умножаем ${a} × ${c} = ${a*c}. Затем вычитаем это число из ${a*(b+c)}.`);
+  if(d===1)return v===1?number(`Вычисли ${(a+b)*c} : (${a} + ${b}).`,c,`Скобки дают ${a+b}. Делим ${(a+b)*c} на ${a+b}.`):number(`Вычисли ${a} × (${b+c} − ${c}) − ${a}.`,a*(b-1),`Сначала скобки: ${b+c} − ${c} = ${b}. Затем умножаем на ${a} и вычитаем ${a}.`);
+  return v===1?number(`Вычисли (${a} + ${b}) × ${c} + ${a*b} : ${a}.`,(a+b)*c+b,`Сначала скобки, потом умножение и деление. Складываем ${(a+b)*c} и ${b}.`):number(`Вычисли (${a*b} − ${a}) : ${a} + ${b} × ${c}.`,b-1+b*c,`Из скобок получаем ${a*(b-1)}. Частное ${b-1}, произведение ${b*c}. Складываем.`);
+ case 'moro_share':{
+  const den=a+2,one=b+c,n=den*one,part=c*one;
+  if(!d)return v===1?number(`В коробке ${n} кубиков. Их разделили на ${den} равных долей. Сколько в одной доле?`,one,`Делим ${n} на ${den}: в одной доле ${one}.`):number(`Сколько конфет составляют ${frac(c,den)} от ${n} конфет?`,part,`Одна доля: ${n} : ${den} = ${one}. Берём ${c} таких доли: ${part}.`);
+  if(d===1)return v===1?number(`У книги ${n} страниц. Прочитали ${frac(c,den)} книги. Сколько страниц осталось?`,n-part,`Сначала находим прочитанное: ${n} : ${den} × ${c} = ${part}. Затем ${n} − ${part} = ${n-part}.`):number(`${frac(c,den)} полной ленты составляют ${part} см. Найди длину всей ленты.`,n,`Одна доля ${part} : ${c} = ${one} см. Вся лента состоит из ${den} долей.`,'см');
+  return v===1?number(`В коробке ${n} карандашей. Утром взяли ${frac(c,den)} всех карандашей, вечером — ещё ${one} карандашей. Сколько осталось?`,n-part-one,`Утром взяли ${part}; за два раза ${part+one}. Вычитаем из ${n}.`):number(`${frac(c,den)} книги — это ${part} страниц. Сколько страниц составляет ${frac(den-c,den)} той же книги?`,n-part,`На одну долю приходится ${part} : ${c} = ${one} страниц. Берём ${den-c} долей.`);
+ }
+ case 'moro_circle':{
+  const r=a+b,k=r+c;
+  if(!d)return v===1?number(`Диаметр окружности ${2*r} см. Найди радиус.`,r,`Радиус вдвое короче диаметра: ${2*r} : 2 = ${r} см.`,'см'):choice(`У окружности радиус ${r} см. Как называют отрезок длиной ${2*r} см, который проходит через центр и соединяет точки окружности?`,'Диаметр',['Радиус','Дуга'],'Диаметр состоит из двух радиусов.');
+  if(d===1)return v===1?number(`Радиусы двух окружностей ${r} см и ${k} см. На сколько сантиметров различаются диаметры?`,2*c,`Радиусы различаются на ${c} см, диаметры — вдвое больше: ${2*c} см.`,'см'):number(`Диаметр окружности удвоили: был ${2*r} см, стал ${4*r} см. На сколько увеличился радиус?`,r,`Первый радиус ${r} см, второй ${2*r} см. Разность равна ${r} см.`,'см');
+  return v===1?number(`Сумма радиусов двух окружностей ${r+k} см. Диаметр меньшей ${2*r} см. Найди диаметр большей.`,2*k,`Меньший радиус ${r} см. Больший равен ${r+k} − ${r} = ${k} см. Удваиваем.`,'см'):number(`Диаметр одной окружности ${2*k} см. Радиус другой на ${c} см меньше. На сколько различаются диаметры?`,2*c,`Радиусы равны ${k} и ${r} см. Диаметры ${2*k} и ${2*r} см, их разность ${2*c} см.`,'см');
+ }
+ case 'moro_box':{
+  const x=a,y=b,z=c,V=x*y*z,E=4*(x+y+z);
+  if(!d)return v===1?number(`Дно коробки ${x} см на ${y} см. Найди его площадь.`,x*y,`Площадь прямоугольника: ${x} × ${y} = ${x*y} см².`,'см²'):number(`У прямоугольной коробки длина ${x} см. Сколько рёбер идут вдоль этой длины (параллельно ей)?`,4,'Два таких ребра внизу и два вверху.');
+  if(d===1)return v===1?number(`Площадь дна коробки ${x*y} см², высота ${z} см. Чему равен её объём?`,V,`Столько квадратных сантиметров в одном слое. Слоёв ${z}: ${x*y} × ${z} = ${V} см³.`,'см³'):number(`Коробка имеет размеры ${x} × ${y} × ${z} см. На сколько её объём увеличится, если высоту увеличить на 1 см?`,x*y,`Добавится один слой толщиной 1 см. Его объём равен ${x} × ${y} × 1 = ${x*y} см³.`,'см³');
+  return v===1?number(`Сумма длин всех рёбер коробки ${E} см. Длина ${x} см, ширина ${y} см. Найди высоту.`,z,`Делим ${E} на 4: получаем сумму длины, ширины и высоты ${x+y+z}. Вычитаем ${x} и ${y}.`,'см'):number(`Длина коробки ${x} см, ширина ${y} см. Объём ${V} см³. На сколько вырастет объём, если её высоту удвоить?`,V,`При той же площади дна удвоение высоты удваивает объём: добавится ещё ${V} см³.`,'см³');
+ }
+ case 'moro_speed':{
+  const speed=10+a,time=c,dist=speed*time;
+  if(!d)return v===1?number(`Пешеход прошёл ${a*c} км за ${c} ч. Сколько километров он проходил за час?`,a,`Делим весь путь ${a*c} км на ${c} ч: ${a} км за час.`,'км/ч'):number(`Велосипедист едет ${speed} км/ч. Сколько часов ему нужно на ${dist} км?`,time,`Делим расстояние на скорость: ${dist} : ${speed} = ${time} ч.`,'ч');
+  if(d===1)return v===1?number(`За ${time} ч велосипедист проехал ${dist} км. При той же скорости сколько километров он проедет за ${time+2} ч?`,speed*(time+2),`Сначала находим скорость: ${dist} : ${time} = ${speed} км/ч. Затем умножаем на новое время.`,'км'):number(`Первый велосипедист проехал ${dist} км за ${time} ч, второй за то же время проехал ${(speed+2)*time} км. На сколько километров в час скорость второго больше?`,2,`Сравниваем скорости: ${(speed+2)*time} : ${time} − ${dist} : ${time} = 2 км/ч.`,'км/ч');
+  return v===1?number(`Пешеход шёл ${time} ч по ${a} км/ч, а затем ещё ${b} км. Сколько всего он прошёл?`,time*a+b,`Первый участок ${time} × ${a} = ${time*a} км. Прибавляем второй: ${time*a+b} км.`,'км'):number(`Велосипедист проехал ${dist} км со скоростью ${speed} км/ч. Потом отдыхал ${c} ч и проехал ещё ${2*speed} км с прежней скоростью. Сколько часов прошло от старта до финиша?`,time+c+2,`Первый участок: ${dist} : ${speed} = ${time} ч. Второй: ${2*speed} : ${speed} = 2 ч. Прибавляем также ${c} ч отдыха.`,'ч');
+ }
+ case 'moro_clock':{
+  const start=60*(8+a)+5*b,duration=5*(b+c),end=start+duration;
+  const h=t=>`${Math.floor(t/60)%24}:${String(t%60).padStart(2,'0')}`;
+  if(!d)return v===1?number(`Сколько минут от ${8+a}:00 до ${h(start)}?`,5*b,`Час не меняется, считаем ${5*b} минут от начала часа.`,'мин'):number(`До ${8+a+1}:00 осталось ${60-5*b} минут. Сколько минут уже прошло от начала этого часа?`,5*b,`В часе 60 минут. Вычитаем оставшиеся ${60-5*b} мин.`,'мин');
+  if(d===1)return v===1?number(`Урок начался в ${h(start)}, закончился в ${h(end)}. Сколько минут он длился?`,duration,`Считаем от начала урока до конца. Разность показаний в минутах ${duration}.`,'мин'):g3TimeInputQuestion(`Событие длилось ${duration} мин и закончилось в ${h(end)}. Когда оно началось?`,start,`Из времени окончания вычитаем ${duration} мин: ${h(start)}.`,`clock:quality:start:${start}:${duration}`);
+  return v===1?number(`В ${h(start)} началось занятие из двух частей по ${duration} мин. Между ними был перерыв ${5*c} мин. Сколько минут прошло от начала до конца занятия?`,2*duration+5*c,`Учитываем обе части и перерыв: ${duration} + ${5*c} + ${duration} = ${2*duration+5*c} мин.`,'мин'):g3TimeInputQuestion(`В ${h(start)} началось выступление на ${duration} мин. После него объявили перерыв на ${5*c} мин. Во сколько он закончился?`,end+5*c,`Сначала прибавляем длительность выступления: ${h(end)}. Затем прибавляем перерыв: ${h(end+5*c)}.`,`clock:quality:end:${start}:${duration}:${c}`);
+ }
+ }
+ return null;
+}
+
+const workedExamples={
+ "moro_to_1000":"В числе 364 три сотни, шесть десятков и четыре единицы. Цифра 6 стоит в разряде десятков и означает 60.",
+ "moro_order_1000":"В выражении 28 − 3 × 4 сначала считаем 3 × 4 = 12, затем 28 − 12 = 16. Скобки меняют порядок: в (28 − 3) × 4 сначала получаем 25.",
+ "moro_add_sub_1000":"В 403 − 126 единиц не хватает. Берём одну сотню и меняем её на 10 десятков, затем один десяток на 10 единиц. Считаем: 13 − 6 = 7, 9 − 2 = 7, 3 − 1 = 2. Ответ 277.",
+ "moro_small_multiply":"24 × 3 можно посчитать так: 20 × 3 = 60 и 4 × 3 = 12. Складываем 60 + 12 = 72.",
+ "moro_small_divide":"84 : 4 = (80 + 4) : 4 = 20 + 1 = 21. Проверка: 21 × 4 = 84.",
+ "moro_charts":"Если от 0 до 10 на шкале пять одинаковых делений, одно деление равно 10 : 5 = 2. Столбик высотой в четыре деления показывает 8.",
+ "moro_classes":"Запись 12 034 разбиваем справа: 12 | 034. Это 12 тысяч и 34 единицы. Ноль показывает, что в классе единиц нет сотен.",
+ "moro_length":"У первого шнура длина 2 м 30 см, у второго 190 см. Переводим первый в сантиметры: 230 см. Разность 230 − 190 = 40 см.",
+ "moro_area":"Если сторона квадрата 1 дм, то это 10 см. В квадрате 10 рядов по 10 клеток площадью 1 см²: 1 дм² = 100 см².",
+ "moro_grid_area":"Полная клетка со стороной 2 см занимает 4 см². Две её половинки дают ещё 4 см². Пять полных клеток и две половинки дают 6 × 4 = 24 см².",
+ "moro_mass":"2 т 30 кг — это 2 000 + 30 = 2 030 кг. Если надо сравнить с 1 980 кг, обе записи уже в килограммах: разность 50 кг.",
+ "moro_year":"3 года и 2 месяца — это 3 × 12 + 2 = 38 месяцев. Для дней сначала уточни, обычный год или високосный.",
+ "moro_clock":"С 9:45 до 10:00 проходит 15 минут. С 10:00 до 10:10 ещё 10 минут. Значит, с 9:45 до 10:10 прошло 25 минут.",
+ "moro_century":"XX век начинается в 1901 году и заканчивается в 2000 году. Поэтому 2000 год ещё в XX веке, а 2001 год уже в XXI.",
+ "moro_time":"2 ч 15 мин — это 2 × 60 + 15 = 135 мин. В часе 60 минут, поэтому 2 ч 15 мин не записывают как 215 мин.",
+ "moro_sum_terms":"27 + 18 + 73 считать легче, если собрать 27 и 73. Получаем 100 + 18 = 118.",
+ "moro_written_sub":"Из 500 вычитаем 237. Берём одну сотню, превращаем её в 10 десятков, затем один десяток в 10 единиц. Вычитаем: 10 − 7 = 3, 9 − 3 = 6, 4 − 2 = 2. Получаем 263.",
+ "moro_share":"Чтобы найти 3/5 от 40, сначала раздели 40 на 5: одна доля равна 8. Затем возьми три доли: 8 × 3 = 24. Если спрашивают остаток, вычти 24 из 40.",
+ "moro_mul_one":"237 × 4: 7 × 4 = 28, пишем 8 и переносим 2. Затем 3 × 4 + 2 = 14, пишем 4 и переносим 1. Осталось 2 × 4 + 1 = 9. Ответ 948.",
+ "moro_mul_trailing_one":"230 × 4 = (23 × 4) × 10 = 92 × 10 = 920. Ноль у 230 показывает, что исходное число в 10 раз больше 23.",
+ "moro_div_one":"408 : 4. На месте сотен 1, десятков нет, поэтому в частном пишем 0, на месте единиц 2. Ответ 102, а не 12. Проверка: 102 × 4 = 408.",
+ "moro_partition":"На 3 одинаковых костюма одной группы и 5 другой ушло 24 м ткани. Всего 8 костюмов. На один ушло 3 м, на первую группу 3 × 3 = 9 м.",
+ "moro_speed":"За 3 часа велосипедист проехал 36 км. За один час он проезжал 36 : 3 = 12 км. При той же скорости за 5 часов проедет 60 км.",
+ "moro_mul_zeros":"24 × 30 = 24 × 3 × 10 = 72 × 10 = 720. Сначала умножаем на 3, затем на 10.",
+ "moro_mul_two_zeros":"40 × 60 = (4 × 6) × 100 = 2 400. Оба множителя увеличены в 10 раз, значит, произведение увеличено в 100 раз.",
+ "moro_meeting":"Между велосипедистами 72 км. Скорости 10 и 14 км/ч. За час они сближаются на 24 км, поэтому встретятся через 72 : 24 = 3 ч.",
+ "moro_mul_group":"4 × 17 × 25 = (4 × 25) × 17 = 100 × 17 = 1 700. Перестановка меняет порядок, но не результат.",
+ "moro_cube":"Куб с ребром 3 см: на дне 3 × 3 = 9 кубиков, таких слоёв три. Всего 27 кубиков по 1 см³.",
+ "moro_box":"У коробки размеры 4 × 3 × 2 см. На дне 12 клеток площадью 1 см². Два слоя кубиков дают объём 24 см³.",
+ "moro_div_powers":"587 : 100. В 587 помещается пять полных сотен и остаётся 87. Проверка: 100 × 5 + 87 = 587, причём 87 меньше 100.",
+ "moro_div_zeros":"480 : 30 = 48 : 3 = 16: при точном делении уменьшаем оба числа в 10 раз. Для остатка проверяй исходные числа, а не только уменьшенные.",
+ "moro_opposite":"Два велосипедиста разъехались со скоростями 12 и 15 км/ч. За час расстояние между ними увеличивается на 27 км, за два часа между ними будет 54 км.",
+ "moro_mul_double":"32 × 14 = 32 × 4 + 32 × 10 = 128 + 320 = 448. Во втором произведении считаем десятки, поэтому не пишем 32 вместо 320.",
+ "moro_mul_triple":"26 × 104 = 26 × 100 + 26 × 4 = 2 600 + 104 = 2 704. Десятков в 104 нет: среднего произведения нет.",
+ "moro_div_double":"234 : 18. Сначала 23 : 18 даёт 1 десяток и остаток 5. Сносим 4 и получаем 54. 54 : 18 = 3, значит, частное 13.",
+ "moro_div_double_rest":"158 : 24. 24 × 6 = 144, больше взять нельзя: 24 × 7 = 168. Частное 6, остаток 14.",
+ "moro_div_triple":"1 248 : 104. Первое неполное делимое 124: получаем 1 десяток и остаток 20. Сносим 8: 208 : 104 = 2. Частное 12.",
+ "moro_circle":"Окружность — линия вокруг круга. Радиус идёт от центра до окружности. Если радиус 6 см, диаметр проходит через центр и равен 12 см.",
+ "moro_work":"За 3 часа мастер сделал 24 детали. Значит, он делает 8 деталей в час. Чтобы изготовить 40 деталей в том же темпе, понадобится 40 : 8 = 5 часов."
+};
 const previousTheory = g4TheoryHtml;
 g4TheoryHtml = function (key) {
  const item=getTopic(key);
- return item?.generate ? `<div class="theory847"><p>${esc(item.hint)}</p></div>` : previousTheory(key);
+ const sample=workedExamples[item?.id];
+ return item?.generate ? `<div class="theory847"><p>${esc(item.hint)}</p>${sample?'<p><b>Пример по шагам.</b> '+esc(sample)+'</p>':''}</div>` : previousTheory(key);
 };
 
 const previousHint = g4WrongHint;
@@ -723,7 +867,10 @@ makeQ = function (key) {
  if (!item?.generate) return previousMake(key);
  const level = activeDifficulty();
  const isOwnBlock = blockSession?.kind === 'quiz' && rawCourseId(blockSession.key) === item.id;
- const question = gPolishQuestionObject(item.generate(level,isOwnBlock?blockSession.done:null));
+ const slot=isOwnBlock?blockSession.done:null;
+ const extra=slot!==null&&slot%3!==0?alternateTopic(item.id,level,slot%3):null;
+ const question = gPolishQuestionObject(extra||item.generate(level,slot));
+ if(extra)question.audit={...(question.audit||{}),variant:'quality_'+slot%3};
  question.sig = `g4:${item.id}:${question.sig||question.text}`;
  return question;
 };
@@ -776,4 +923,48 @@ window.grade4Textbook = {
  })),
  catalog:()=>[...catalog.values()].map(item=>({...item,id:`g4:${item.id}`}))
 };
+// Keep existing time evaluation and the saved-attempt format; no colon must be typed.
+function g4HasSplitTime(question){
+ const key=String(qid||blockSession?.key||'');
+ return question?.answerMode==='time'&&keyGrade(key)===4&&
+  ['moro_clock','moro_review_all'].includes(rawCourseId(key));
+}
+const oldTimeAnswerMarkup=quizAnswerMarkup;
+quizAnswerMarkup=function(nextHandler,skipHandler){
+ const original=oldTimeAnswerMarkup(nextHandler,skipHandler);
+ if(!g4HasSplitTime(q))return original;
+ return original.replace(/<div class="quiz-input-line">.*?<\/div><small class="quiz-input-hint">.*?<\/small>/s,
+  '<div class="coordinate-input-grid"><label class="coordinate-input-field"><span>Часы</span><input id="quizInput" class="coordinate-input" inputmode="numeric" autocomplete="off" aria-label="Часы"></label><label class="coordinate-input-field"><span>Минуты</span><input id="quizInputMinute" class="coordinate-input" inputmode="numeric" autocomplete="off" aria-label="Минуты"></label></div><small class="quiz-input-hint">В каждое поле введи только цифры. Например, 9 и 5 означают 09:05.</small>');
+};
+const oldTimeInputElements=quizInputElements;
+quizInputElements=function(question=q){
+ if(!g4HasSplitTime(question))return oldTimeInputElements(question);
+ return ['quizInput','quizInputMinute'].map(x=>document.getElementById(x)).filter(Boolean);
+};
+function g4MigrateTimeField(root=document){
+ const h=root.querySelector('#quizInput'),m=root.querySelector('#quizInputMinute');
+ if(!h||!m||m.value)return;
+ const old=h.value.trim().match(/^(\d{1,2}):([0-5]\d)$/);
+ if(old){h.value=old[1];m.value=old[2];}
+}
+const oldTimeRestoreFields=mk872RestoreExerciseFields;
+mk872RestoreExerciseFields=function(host,view){
+ oldTimeRestoreFields(host,view);
+ if(g4HasSplitTime(q))g4MigrateTimeField(host);
+};
+const oldTimeInputRaw=quizInputRaw;
+quizInputRaw=function(question=q){
+ if(!g4HasSplitTime(question))return oldTimeInputRaw(question);
+ g4MigrateTimeField();
+ const [h,m]=quizInputElements(question).map(input=>input.value.trim());
+ if(!h||!m)return '';
+ if(!/^\d{1,2}$/.test(h)||!/^\d{1,2}$/.test(m)||Number(m)>59||Number(h)>23)return 'invalid';
+ return h+':'+m.padStart(2,'0');
+};
+const oldTimeEvaluation=quizInputEvaluation;
+quizInputEvaluation=function(question,raw){
+ if(g4HasSplitTime(question)&&raw==='invalid')return {valid:false,message:'Введи часы от 0 до 23 и минуты от 0 до 59.'};
+ return oldTimeEvaluation(question,raw);
+};
+
 })();
