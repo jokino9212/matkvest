@@ -9,6 +9,7 @@ permissions:
   contents: read
 jobs:
   browser:
+    name: MatKvest CI - profile isolation
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
