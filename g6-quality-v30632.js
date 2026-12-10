@@ -111,6 +111,22 @@ function g6BookDivisibilityRevised(topic,level,slot){
 }
 const previous_g6BookDivisibility=g6BookDivisibility;
 g6BookDivisibility=function(topic,...args){return (["prime_factorization","prime_composite","lcm"].includes(topic))?g6BookDivisibilityRevised(topic,...args):previous_g6BookDivisibility.call(this,topic,...args);};
+// Keep legacy signatures so an unfinished block still recognizes its original questions.
+function clarifyMissingLastDigit(question){
+ const match=/^Какую (наименьшую|наибольшую) цифру поставить вместо □ в числе (\d{2})□, чтобы оно делилось на (2|3|5|9|10)\?$/.exec(question?.text||"");
+ if(!match)return question;
+ const [,extreme,prefix,divisor]=match;
+ const which=divisor==="10"?"Какую цифру":("Какую "+extreme+" цифру");
+ return {...question,text:"У трёхзначного числа первые две цифры — "+prefix[0]+" и "+prefix[1]+
+  ". "+which+" нужно поставить в конце, чтобы число делилось на "+divisor+"?",
+  inputHint:"Введи только пропущенную цифру."};
+}
+// Apply the same wording when a previously saved exercise is reopened.
+const renderBeforeLastDigitClarification=renderQuizExercise;
+renderQuizExercise=function(...args){
+ if(/^g6:divisibility_(?:2_5_10|3_9)$/.test(qid))q=clarifyMissingLastDigit(q);
+ return renderBeforeLastDigitClarification.apply(this,args);
+};
 function g6BookReviewRevised(topic,level,slot){
  const family=slot%5,a=ri(2,9),b=ri(2,9),c=ri(2,8),p=ri(2,9);
  const basic=topic==="divisibility_2_5_10", div=(basic?[2,5,10,5,2]:[3,9,3,9,3])[family];
@@ -159,7 +175,7 @@ function g6BookReviewRevised(topic,level,slot){
     const text="Какую "+(family===2?"наименьшую":"наибольшую")+" цифру поставить вместо □ в числе "+prefix+"□, чтобы оно делилось на "+divisor+"?";
     const explanation=(basic?"Применяем признак по последней цифре. ":"Сумма известных цифр: "+known+". Ищем ближайшую подходящую сумму. ")+
      "Подходящие цифры: "+Array.from({length:Math.floor((9-first)/divisor)+1},(_,i)=>first+i*divisor).join(", ")+". Ответ: "+answer+".";
-    return out(text,answer,explanation);
+    return clarifyMissingLastDigit(out(text,answer,explanation));
    }
    const d1=basic?2:3,d2=basic?5:9;
    const wantYes=Math.random()<0.5,base=10*prefix+ri(0,9);
@@ -803,7 +819,7 @@ const addendum={
  scale:`<b>Как не запутаться в единицах.</b> На плане масштаба 1 : 25 длина парты 4 см. На месте это 4 · 25 = 100 см = 1 м. Если дана реальная длина, действуй наоборот: сначала переведи в сантиметры, затем дели на 25. Например, 1,5 м = 150 см, на плане 150 : 25 = 6 см.`,
  lcm:`<b>Пример с сигналами.</b> Два таймера прозвенели вместе и повторяются каждые 4 и 6 минут. У первого звонки на 4-й, 8-й, 12-й минуте; у второго на 6-й и 12-й. Первый общий момент — 12 минут, следующий — 24. Если спрашивают «строго после 12 минут», саму 12-ю минуту не считаем.`,
  divisibility_2_5_10:`<b>Если правил два.</b> Число 135 делится на 5, но не на 2. Число 140 делится и на 5, и на 2: оно заканчивается на 0. Только числа с последней цифрой 0 проходят обе проверки сразу.`,
- divisibility_3_9:`<b>Когда пропущена цифра.</b> В числе 27□ сумма известных цифр 2 + 7 = 9. Чтобы всё число делилось на 9, нужно дополнить сумму до 9 или 18. Подойдут цифры 0 и 9. Наименьшая из них 0, наибольшая 9.`,
+ divisibility_3_9:`<b>Когда пропущена цифра.</b> У трёхзначного числа первые две цифры — 2 и 7. Их сумма: 2 + 7 = 9. Чтобы всё число делилось на 9, нужно дополнить сумму до 9 или 18. Подойдут цифры 0 и 9. Наименьшая из них 0, наибольшая 9.`,
  fraction_compare:`<b>Дроби могут оказаться равны.</b> Чтобы сравнить ${f(2,3)} и ${f(4,6)}, перепишем первую со знаменателем 6: умножаем 2 и 3 на 2, получаем ${f(4,6)}. Значит, ставим знак «=». Если слева или справа выражение, сначала вычисли его, а потом сравни результаты.`,
  mixed_add_subtract:`<b>Когда дробной части не хватает.</b> Запишем 3 ${f(1,4)} как 2 + ${f(5,4)}: взяли одну целую из трёх и заменили её на ${f(4,4)}. Теперь 3 ${f(1,4)} − 1 ${f(3,4)} = 1 ${f(2,4)} = 1 ${f(1,2)}. Не меняй местами дробные части, чтобы избежать отрицательного результата внутри вычисления.`,
  ratio:`<b>Сначала одинаковые единицы, потом сокращение.</b> 4 см : 80 мм = 4 см : 8 см = 1 : 2. Порядок важен: обратное отношение уже 2 : 1.`,
